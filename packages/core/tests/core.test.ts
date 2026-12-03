@@ -383,4 +383,27 @@ describe('26-Circuit Catalog & OpenF1 real-session enhancements', () => {
     expect(scrubbed.currentLap).toBe(1);
     expect(scrubbed.timingTower[0]?.lastLapSeconds).toBe(85.4);
   });
+
+  it('prevents stat collisions for historical drivers sharing the same 3-letter surname prefix', () => {
+    const prog = buildChampionshipProgression([
+      {
+        season: '1974',
+        round: '1',
+        raceName: 'Argentine Grand Prix',
+        Circuit: { circuitId: 'galvez', circuitName: 'Galvez', Location: { lat: '0', long: '0', locality: 'Buenos Aires', country: 'Argentina' } },
+        date: '1974-01-13',
+        Results: [
+          { position: '2', points: '6', status: 'Finished', Driver: { driverId: 'beltoise', givenName: 'Jean-Pierre', familyName: 'Beltoise' }, Constructor: { constructorId: 'brm', name: 'BRM' } },
+          { position: '14', points: '0', status: 'Finished', Driver: { driverId: 'belso', givenName: 'Tom', familyName: 'Belsø' }, Constructor: { constructorId: 'iso_marlboro', name: 'Iso Marlboro' } },
+        ],
+      },
+    ]);
+
+    expect(prog.podiumsByDriver.get('beltoise')).toBe(1);
+    expect(prog.podiumsByDriver.get('belso')).toBeUndefined();
+    expect(prog.avgFinishByDriver.get('beltoise')).toBe(2);
+    expect(prog.avgFinishByDriver.get('belso')).toBe(14);
+    expect(prog.progression[0]?.driverPoints['beltoise']).toBe(6);
+    expect(prog.progression[0]?.driverPoints['belso']).toBe(0);
+  });
 });

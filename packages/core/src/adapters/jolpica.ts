@@ -389,23 +389,24 @@ export function buildChampionshipProgression(
     const roundPosByTeam = new Map<string, Array<{ code: string; pos: number }>>();
 
     for (const res of results) {
-      const code = res.Driver.code ?? res.Driver.familyName.slice(0, 3).toUpperCase();
+      const driverId = res.Driver.driverId;
+      const code = makeDriverCode(res.Driver.code, res.Driver.familyName);
       const cid = res.Constructor.constructorId;
-      const pts = Number(res.points);
-      const pos = Number(res.position);
+      const pts = Number(res.points) || 0;
+      const pos = Number(res.position) || 99;
 
-      cumulativeDriver.set(code, (cumulativeDriver.get(code) ?? 0) + pts);
+      cumulativeDriver.set(driverId, (cumulativeDriver.get(driverId) ?? 0) + pts);
       cumulativeConstructor.set(cid, (cumulativeConstructor.get(cid) ?? 0) + pts);
 
       if (pos <= 3) {
-        podiumsByDriver.set(code, (podiumsByDriver.get(code) ?? 0) + 1);
+        podiumsByDriver.set(driverId, (podiumsByDriver.get(driverId) ?? 0) + 1);
       }
       if (!res.status.startsWith('Finished') && !res.status.startsWith('+')) {
-        dnfsByDriver.set(code, (dnfsByDriver.get(code) ?? 0) + 1);
+        dnfsByDriver.set(driverId, (dnfsByDriver.get(driverId) ?? 0) + 1);
       }
-      const arr = finishesByDriver.get(code) ?? [];
+      const arr = finishesByDriver.get(driverId) ?? [];
       arr.push(pos);
-      finishesByDriver.set(code, arr);
+      finishesByDriver.set(driverId, arr);
 
       const teamArr = roundPosByTeam.get(cid) ?? [];
       teamArr.push({ code, pos });
@@ -431,19 +432,33 @@ export function buildChampionshipProgression(
       }
     }
 
+    const driverPointsSnapshot: Record<string, number> = Object.fromEntries(cumulativeDriver.entries());
+    // Also expose 3-letter code aliases when unique for backward compatibility
+    const codeCounts = new Map<string, number>();
+    for (const res of results) {
+      const c = makeDriverCode(res.Driver.code, res.Driver.familyName);
+      codeCounts.set(c, (codeCounts.get(c) ?? 0) + 1);
+    }
+    for (const res of results) {
+      const c = makeDriverCode(res.Driver.code, res.Driver.familyName);
+      if (codeCounts.get(c) === 1) {
+        driverPointsSnapshot[c] = cumulativeDriver.get(res.Driver.driverId) ?? 0;
+      }
+    }
+
     progression.push({
       round: Number(race.round),
       raceName: race.raceName,
       shortName: race.Circuit.Location.country.slice(0, 3).toUpperCase(),
-      driverPoints: Object.fromEntries(cumulativeDriver.entries()),
+      driverPoints: driverPointsSnapshot,
       constructorPoints: Object.fromEntries(cumulativeConstructor.entries()),
     });
   }
 
   const avgFinishByDriver = new Map<string, number>();
-  for (const [code, finishes] of finishesByDriver.entries()) {
+  for (const [driverId, finishes] of finishesByDriver.entries()) {
     const avg = finishes.reduce((a, b) => a + b, 0) / finishes.length;
-    avgFinishByDriver.set(code, Number(avg.toFixed(1)));
+    avgFinishByDriver.set(driverId, Number(avg.toFixed(1)));
   }
 
   const headToHead: HeadToHeadRecord[] = [];
@@ -638,9 +653,9 @@ export class JolpicaAdapter {
       buildChampionshipProgression(allRaces);
 
     for (const d of drivers) {
-      d.podiums = podiumsByDriver.get(d.code) ?? d.podiums;
-      d.dnfs = dnfsByDriver.get(d.code) ?? 0;
-      d.avgFinish = avgFinishByDriver.get(d.code) ?? d.avgFinish;
+      d.podiums = podiumsByDriver.get(d.driverId) ?? d.podiums;
+      d.dnfs = dnfsByDriver.get(d.driverId) ?? 0;
+      d.avgFinish = avgFinishByDriver.get(d.driverId) ?? d.avgFinish;
     }
 
     const completedRounds = Number(driverList?.round ?? progression.length);

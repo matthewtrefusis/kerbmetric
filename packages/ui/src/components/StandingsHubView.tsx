@@ -220,8 +220,8 @@ export function StandingsHubView() {
                       onChange={(e) => setPositionDriver(idx, e.target.value)}
                     >
                       {standings.drivers.map((d) => (
-                        <option key={d.code} value={d.code}>
-                          {d.code} — {d.lastName} ({d.constructorName})
+                        <option key={`${standings.season}-${d.driverId}`} value={d.code}>
+                          {d.code} — {d.firstName} {d.lastName} ({d.constructorName})
                         </option>
                       ))}
                     </select>
@@ -254,8 +254,8 @@ export function StandingsHubView() {
                     value={fastestLapCode}
                     onChange={(e) => setFastestLapCode(e.target.value)}
                   >
-                    {whatIfOrder.map((c) => (
-                      <option key={c} value={c}>
+                    {whatIfOrder.map((c, idx) => (
+                      <option key={`${c}-${idx}`} value={c}>
                         FL: {c}
                       </option>
                     ))}
@@ -291,7 +291,7 @@ export function StandingsHubView() {
               </thead>
               <tbody>
                 {whatIfProjection.drivers.slice(0, 10).map((d) => (
-                  <tr key={d.code}>
+                  <tr key={`${standings.season}-proj-${d.driverId}`}>
                     <td className="mono" style={{ fontWeight: 700 }}>{d.projectedPosition}</td>
                     <td
                       className="mono"
@@ -432,7 +432,7 @@ export function StandingsHubView() {
                   </thead>
                   <tbody>
                     {standings.drivers.map((d) => (
-                      <tr key={d.code}>
+                      <tr key={`${standings.season}-${d.driverId}`}>
                         <td className="mono" style={{ fontWeight: 700 }}>{d.position}</td>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -480,7 +480,7 @@ export function StandingsHubView() {
                   </thead>
                   <tbody>
                     {standings.constructors.map((c) => (
-                      <tr key={c.constructorId}>
+                      <tr key={`${standings.season}-${c.constructorId}`}>
                         <td className="mono" style={{ fontWeight: 700 }}>{c.position}</td>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -545,13 +545,19 @@ function PointsProgressionChart({
   const series =
     mode === 'wdc'
       ? standings.drivers.slice(0, 6).map((d) => ({
-          id: d.code,
+          id: `${standings.season}-${d.driverId}`,
+          lookupKey: d.driverId,
+          fallbackKey: d.code,
           label: d.code,
           color: d.teamColor,
-          values: standings.progression.map((p) => p.driverPoints[d.code] ?? 0),
+          values: standings.progression.map(
+            (p) => p.driverPoints[d.driverId] ?? p.driverPoints[d.code] ?? 0
+          ),
         }))
       : standings.constructors.slice(0, 6).map((c) => ({
-          id: c.constructorId,
+          id: `${standings.season}-${c.constructorId}`,
+          lookupKey: c.constructorId,
+          fallbackKey: c.constructorId,
           label: c.name,
           color: c.color,
           values: standings.progression.map((p) => p.constructorPoints[c.constructorId] ?? 0),
@@ -645,8 +651,10 @@ function PointsProgressionChart({
             {series.map((s) => {
               const pts =
                 mode === 'wdc'
-                  ? inspectedRound.driverPoints[s.id] ?? 0
-                  : inspectedRound.constructorPoints[s.id] ?? 0;
+                  ? inspectedRound.driverPoints[s.lookupKey] ??
+                    inspectedRound.driverPoints[s.fallbackKey] ??
+                    0
+                  : inspectedRound.constructorPoints[s.lookupKey] ?? 0;
               return (
                 <span key={s.id} className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
                   <span style={{ width: 9, height: 9, borderRadius: 2, background: s.color }} />
