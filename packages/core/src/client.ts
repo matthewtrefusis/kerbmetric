@@ -1,3 +1,6 @@
+import { JolpicaAdapter } from './adapters/jolpica.js';
+import { OpenF1Adapter } from './adapters/openf1.js';
+import { MemoryCacheStore } from './cache.js';
 import { getCircuitMetadata } from './data/circuits.js';
 import {
   buildReplayCalendar,
@@ -193,36 +196,87 @@ export class WorkerHttpTransport implements TransportAdapter {
 export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 /**
- * Desktop transport backed by Tauri v2 IPC commands & local SQLite cache.
+ * Desktop transport backed by Tauri v2 IPC commands & local SQLite cache,
+ * with direct OpenF1 + Jolpica adapters on cache miss and offline replay fallback.
  */
 export class TauriIpcTransport implements TransportAdapter {
   readonly platform = 'desktop' as const;
   private readonly invoke: TauriInvokeFn;
+  private readonly cache = new MemoryCacheStore(400);
+  private readonly openf1: OpenF1Adapter;
+  private readonly jolpica: JolpicaAdapter;
 
   constructor(invoke: TauriInvokeFn) {
     this.invoke = invoke;
+    this.openf1 = new OpenF1Adapter({ cache: this.cache });
+    this.jolpica = new JolpicaAdapter({ cache: this.cache });
   }
 
   async getSessions(year?: number): Promise<SessionInfo[]> {
+    const targetYear = year ?? new Date().getUTCFullYear();
     try {
-      return await this.invoke<SessionInfo[]>('get_sessions', { year });
+      const ipcSessions = await this.invoke<SessionInfo[]>('get_sessions', { year: targetYear });
+      if (Array.isArray(ipcSessions) && ipcSessions.length > 0) {
+        const now = Date.now();
+        const started = ipcSessions
+          .filter(
+            (s) =>
+              Date.parse(s.dateStart) <= now &&
+              (s.sessionType === 'Race' || s.sessionType === 'Qualifying' || s.sessionName.includes('Sprint'))
+          )
+          .sort((a, b) => b.dateStart.localeCompare(a.dateStart));
+        if (started.length > 0) return started;
+      }
     } catch {
-      return REPLAY_SESSIONS;
+      // Fall through to direct OpenF1 fetch
     }
+    try {
+      const liveSessions = await this.openf1.getLatestSessions(targetYear);
+      const now = Date.now();
+      const started = liveSessions
+        .filter(
+          (s) =>
+            Date.parse(s.dateStart) <= now &&
+            (s.sessionType === 'Race' || s.sessionType === 'Qualifying' || s.sessionName.includes('Sprint'))
+        )
+        .sort((a, b) => b.dateStart.localeCompare(a.dateStart));
+      if (started.length > 0) return started;
+    } catch {
+      // Offline fallback
+    }
+    return REPLAY_SESSIONS;
   }
 
   async getLiveSnapshot(options?: { sessionKey?: number; replayLap?: number }): Promise<LiveSessionSnapshot> {
+    const isSynthetic =
+      options?.sessionKey !== undefined && options.sessionKey >= 99100 && options.sessionKey <= 99199;
+    if (isSynthetic) {
+      return buildReplayLiveSnapshot(options?.replayLap ?? 38, options?.sessionKey ?? 99101);
+    }
     try {
       return await this.invoke<LiveSessionSnapshot>('get_live_snapshot', {
         sessionKey: options?.sessionKey,
         replayLap: options?.replayLap,
       });
     } catch {
-      return buildReplayLiveSnapshot(options?.replayLap ?? 38, options?.sessionKey ?? 99101);
+      // Cache miss in Rust SQLite -> fetch live via OpenF1Adapter
     }
+    try {
+      const snap = await this.openf1.getLatestLiveSnapshot(options?.sessionKey, options?.replayLap);
+      if (snap && snap.timingTower.length > 0) {
+        return snap;
+      }
+    } catch {
+      // Offline fallback
+    }
+    return buildReplayLiveSnapshot(options?.replayLap ?? 38, options?.sessionKey ?? 99101);
   }
 
   async getTelemetryComparison(params: TelemetryCompareParams): Promise<TelemetryComparisonResponse> {
+    const isSynthetic = params.sessionKey >= 99100 && params.sessionKey <= 99199;
+    if (isSynthetic) {
+      return buildReplayTelemetryComparison(params);
+    }
     try {
       return await this.invoke<TelemetryComparisonResponse>('get_telemetry_compare', {
         sessionKey: params.sessionKey,
@@ -232,32 +286,69 @@ export class TauriIpcTransport implements TransportAdapter {
         lap2: params.lap2,
       });
     } catch {
-      return buildReplayTelemetryComparison(params);
+      // Cache miss -> fetch via OpenF1Adapter
     }
+    try {
+      const cmp = await this.openf1.getTelemetryComparison({
+        sessionKey: params.sessionKey > 0 ? params.sessionKey : undefined,
+        driver1: params.driver1 > 0 ? params.driver1 : undefined,
+        driver2: params.driver2 > 0 ? params.driver2 : undefined,
+        lap1: params.lap1,
+        lap2: params.lap2,
+      });
+      if (cmp) return cmp;
+    } catch {
+      // Offline fallback
+    }
+    return buildReplayTelemetryComparison(params);
   }
 
   async getStintAnalysis(sessionKey: number): Promise<StintAnalysisResponse> {
+    if (sessionKey >= 99100 && sessionKey <= 99199) {
+      return buildReplayStintAnalysis(sessionKey);
+    }
     try {
       return await this.invoke<StintAnalysisResponse>('get_stints_analysis', { sessionKey });
     } catch {
-      return buildReplayStintAnalysis(sessionKey);
+      // Cache miss -> fetch via OpenF1Adapter
     }
+    try {
+      const analysis = await this.openf1.getStintAnalysis(sessionKey);
+      if (analysis) return analysis;
+    } catch {
+      // Offline fallback
+    }
+    return buildReplayStintAnalysis(sessionKey);
   }
 
   async getStandings(season: number): Promise<StandingsResponse> {
     try {
       return await this.invoke<StandingsResponse>('get_standings', { season });
     } catch {
-      return buildReplayStandings(season);
+      // Cache miss -> fetch real 1950-2026 standings via JolpicaAdapter
     }
+    try {
+      const standings = await this.jolpica.getStandings(season);
+      if (standings.drivers.length > 0) return standings;
+    } catch {
+      // Offline fallback
+    }
+    return buildReplayStandings(season);
   }
 
   async getCalendar(season: number): Promise<CalendarResponse> {
     try {
       return await this.invoke<CalendarResponse>('get_calendar', { season });
     } catch {
-      return buildReplayCalendar(season);
+      // Cache miss -> fetch real 1950-2026 calendar via JolpicaAdapter
     }
+    try {
+      const cal = await this.jolpica.getCalendar(season);
+      if (cal.races.length > 0) return cal;
+    } catch {
+      // Offline fallback
+    }
+    return buildReplayCalendar(season);
   }
 
   async getCircuit(circuitId: string): Promise<CircuitMetadata> {
@@ -265,11 +356,25 @@ export class TauriIpcTransport implements TransportAdapter {
   }
 
   async getCacheStats(): Promise<CacheStats> {
-    return await this.invoke<CacheStats>('get_cache_stats');
+    try {
+      return await this.invoke<CacheStats>('get_cache_stats');
+    } catch {
+      return {
+        backend: 'tauri-sqlite',
+        entryCount: this.cache.size(),
+        persistedLaps: 0,
+        lastUpdatedAt: null,
+      };
+    }
   }
 
   async clearCache(): Promise<void> {
-    await this.invoke<void>('clear_cache');
+    this.cache.clear();
+    try {
+      await this.invoke<void>('clear_cache');
+    } catch {
+      // Ignore outside Tauri runtime
+    }
   }
 }
 
