@@ -464,21 +464,66 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
 };
 
 /**
- * Facade used by @apextelemetry/ui across both Web and Desktop.
+ * Facade used by @apextelemetry/ui across both Web and Desktop, with built-in
+ * client-side in-memory caching & in-flight deduplication so switching tabs,
+ * revisiting seasons, or scrubbing previously loaded laps is instant.
  */
 export class ApexDataClient {
   readonly transport: TransportAdapter;
+  private readonly cache = new Map<string, { value: unknown; expiresAt: number }>();
+  private readonly inFlight = new Map<string, Promise<unknown>>();
 
   constructor(transport: TransportAdapter) {
     this.transport = transport;
   }
 
+  private cached<T>(
+    key: string,
+    ttlMs: number,
+    loader: () => Promise<T>,
+    shouldStore: (val: T) => boolean = () => true
+  ): Promise<T> {
+    const now = Date.now();
+    const hit = this.cache.get(key);
+    if (hit && now < hit.expiresAt) {
+      return Promise.resolve(hit.value as T);
+    }
+    const pending = this.inFlight.get(key);
+    if (pending) {
+      return pending as Promise<T>;
+    }
+    const req = loader()
+      .then((val) => {
+        if (ttlMs > 0 && shouldStore(val)) {
+          if (this.cache.size > 180) {
+            const oldest = this.cache.keys().next().value;
+            if (oldest !== undefined) this.cache.delete(oldest);
+          }
+          this.cache.set(key, { value: val, expiresAt: Date.now() + ttlMs });
+        }
+        return val;
+      })
+      .finally(() => {
+        this.inFlight.delete(key);
+      });
+    this.inFlight.set(key, req);
+    return req;
+  }
+
   getSessions(year?: number) {
-    return this.transport.getSessions(year);
+    return this.cached(`sessions:${year ?? 'latest'}`, 5 * 60_000, () =>
+      this.transport.getSessions(year)
+    );
   }
 
   getLiveSnapshot(options?: { sessionKey?: number; replayLap?: number }) {
-    return this.transport.getLiveSnapshot(options);
+    const key = `snap:${options?.sessionKey ?? 'latest'}:${options?.replayLap ?? 'final'}`;
+    return this.cached(
+      key,
+      5 * 60_000,
+      () => this.transport.getLiveSnapshot(options),
+      (snap) => snap.mode !== 'live' && snap.timingTower.length > 0
+    );
   }
 
   subscribeLiveStream(
@@ -493,23 +538,38 @@ export class ApexDataClient {
   }
 
   getTelemetryComparison(params: TelemetryCompareParams) {
-    return this.transport.getTelemetryComparison(params);
+    const key = `tel:${params.sessionKey}:${params.driver1}:${params.driver2}:${params.lap1 ?? 'best'}:${params.lap2 ?? 'best'}`;
+    return this.cached(key, 10 * 60_000, () => this.transport.getTelemetryComparison(params));
   }
 
   getStintAnalysis(sessionKey: number) {
-    return this.transport.getStintAnalysis(sessionKey);
+    return this.cached(`stints:${sessionKey}`, 10 * 60_000, () =>
+      this.transport.getStintAnalysis(sessionKey)
+    );
   }
 
   getStandings(season: number) {
-    return this.transport.getStandings(season);
+    return this.cached(
+      `standings:${season}`,
+      10 * 60_000,
+      () => this.transport.getStandings(season),
+      (res) => res.mode !== 'replay' && res.drivers.length > 0
+    );
   }
 
   getCalendar(season: number) {
-    return this.transport.getCalendar(season);
+    return this.cached(
+      `calendar:${season}`,
+      10 * 60_000,
+      () => this.transport.getCalendar(season),
+      (res) => res.mode !== 'replay' && res.races.length > 0
+    );
   }
 
   getCircuit(circuitId: string) {
-    return this.transport.getCircuit(circuitId);
+    return this.cached(`circuit:${circuitId}`, 30 * 60_000, () =>
+      this.transport.getCircuit(circuitId)
+    );
   }
 
   getCacheStats() {
@@ -522,6 +582,7 @@ export class ApexDataClient {
   }
 
   clearCache() {
+    this.cache.clear();
     return this.transport.clearCache?.() ?? Promise.resolve();
   }
 }

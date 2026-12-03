@@ -122,17 +122,21 @@ export class CloudflareMultiTierCache implements CacheStore {
         tasks.push(this.kv.put(key, JSON.stringify(entry), { expirationTtl: kvTtl }).catch(() => {}));
       }
       if (this.db && policy.persistLongTerm) {
-        tasks.push(
-          this.db
-            .prepare(
-              `INSERT OR REPLACE INTO f1_cache_entries
-                 (cache_key, tier, payload_json, stored_at_ms, expires_at_ms)
-               VALUES (?, ?, ?, ?, ?)`
-            )
-            .bind(key, policy.tier, JSON.stringify(value), now, entry.expiresAtMs)
-            .run()
-            .catch(() => {})
-        );
+        const serialized = JSON.stringify(value);
+        // Cloudflare D1 enforces a 1 MB max row size; keep larger blobs in L1 + KV only
+        if (serialized.length < 850_000) {
+          tasks.push(
+            this.db
+              .prepare(
+                `INSERT OR REPLACE INTO f1_cache_entries
+                   (cache_key, tier, payload_json, stored_at_ms, expires_at_ms)
+                 VALUES (?, ?, ?, ?, ?)`
+              )
+              .bind(key, policy.tier, serialized, now, entry.expiresAtMs)
+              .run()
+              .catch(() => {})
+          );
+        }
       }
       if (tasks.length > 0) {
         await Promise.all(tasks);

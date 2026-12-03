@@ -31,22 +31,13 @@ export function createWorkerApp() {
     timeoutMs: 10000,
   });
   const jolpicaHttp = new RateLimitedHttpClient({
-    maxRequests: 2,
-    windowMs: 1100,
+    maxRequests: 3,
+    windowMs: 1050,
     maxRetries: 2,
     timeoutMs: 9000,
   });
 
   app.use('/api/*', cors());
-
-  const makeAdapters = (env: WorkerEnv, waitUntil?: (p: Promise<unknown>) => void) => {
-    const cache = new CloudflareMultiTierCache(env, isolateL1Cache, waitUntil);
-    return {
-      cache,
-      openf1: new OpenF1Adapter({ cache, http: openf1Http }),
-      jolpica: new JolpicaAdapter({ cache, http: jolpicaHttp }),
-    };
-  };
 
   const getWaitUntil = (c: { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } }) => {
     try {
@@ -58,6 +49,60 @@ export function createWorkerApp() {
       // Hono throws when accessing executionCtx in unit tests without CF runtime
     }
     return undefined;
+  };
+
+  // Cloudflare Edge Cache API middleware for read-only API endpoints:
+  // serves hot PoP RAM responses in ~10-30ms without touching KV, D1, or upstream APIs.
+  app.use('/api/*', async (c, next) => {
+    const path = c.req.path;
+    const isCacheableGet =
+      c.req.method === 'GET' &&
+      (path === '/api/sessions' ||
+        path === '/api/live/snapshot' ||
+        path === '/api/telemetry/stints' ||
+        path === '/api/telemetry/compare' ||
+        path.startsWith('/api/standings/') ||
+        path.startsWith('/api/calendar/'));
+
+    const edgeCache =
+      isCacheableGet && typeof caches !== 'undefined'
+        ? (caches as unknown as { default?: Cache }).default
+        : undefined;
+
+    if (!edgeCache) {
+      await next();
+      return;
+    }
+
+    const cacheKey = new Request(c.req.url, { method: 'GET' });
+    try {
+      const hit = await edgeCache.match(cacheKey);
+      if (hit) {
+        return hit;
+      }
+    } catch {
+      // Ignore edge cache lookup error in local dev
+    }
+
+    await next();
+
+    const cc = c.res.headers.get('Cache-Control') ?? '';
+    const isFallback = Boolean(c.res.headers.get('X-Apex-Fallback-Reason'));
+    if (c.res.ok && !isFallback && cc.includes('max-age=') && !cc.includes('max-age=6')) {
+      const toStore = c.res.clone();
+      const putPromise = edgeCache.put(cacheKey, toStore).catch(() => {});
+      const waitUntil = getWaitUntil(c);
+      if (waitUntil) waitUntil(putPromise);
+    }
+  });
+
+  const makeAdapters = (env: WorkerEnv, waitUntil?: (p: Promise<unknown>) => void) => {
+    const cache = new CloudflareMultiTierCache(env, isolateL1Cache, waitUntil);
+    return {
+      cache,
+      openf1: new OpenF1Adapter({ cache, http: openf1Http }),
+      jolpica: new JolpicaAdapter({ cache, http: jolpicaHttp }),
+    };
   };
 
   app.get('/api/health', (c) => {
@@ -221,7 +266,7 @@ export function createWorkerApp() {
 
     if (!isSyntheticReplay && c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { openf1 } = makeAdapters(c.env ?? {}, getWaitUntil(c));
+        const { cache, openf1 } = makeAdapters(c.env ?? {}, getWaitUntil(c));
         let targetKey = rawSk > 0 ? rawSk : undefined;
         if (!targetKey) {
           const sessions = await openf1.getLatestSessions();
@@ -231,9 +276,21 @@ export function createWorkerApp() {
             .sort((a, b) => b.dateStart.localeCompare(a.dateStart))[0]?.sessionKey;
         }
         if (targetKey) {
+          const stintsKey = `openf1:stints:computed:v1:${targetKey}`;
+          const cachedStints = await cache.get<ReturnType<typeof buildReplayStintAnalysis>>(stintsKey);
+          if (cachedStints && Date.now() < cachedStints.expiresAtMs && cachedStints.value.stints.length > 0) {
+            c.header('Cache-Control', 'public, max-age=3600');
+            return c.json(cachedStints.value);
+          }
           const analysis = await openf1.getStintAnalysis(targetKey);
           if (analysis) {
-            c.header('Cache-Control', 'public, max-age=600');
+            await cache.set(stintsKey, analysis, {
+              tier: 'historical-season',
+              ttlSeconds: 86400,
+              staleWhileRevalidateSeconds: 86400 * 7,
+              persistLongTerm: false,
+            });
+            c.header('Cache-Control', 'public, max-age=3600');
             return c.json(analysis);
           }
         }
@@ -251,9 +308,23 @@ export function createWorkerApp() {
 
     if (c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { jolpica } = makeAdapters(c.env ?? {}, getWaitUntil(c));
+        const { cache, jolpica } = makeAdapters(c.env ?? {}, getWaitUntil(c));
+        const computedKey = `jolpica:standings:computed:v2:${season}`;
+        const cached = await cache.get<ReturnType<typeof buildReplayStandings>>(computedKey);
+        if (cached && Date.now() < cached.expiresAtMs && cached.value.drivers.length > 0) {
+          c.header('Cache-Control', isHistorical ? 'public, max-age=86400' : 'public, max-age=600');
+          return c.json(cached.value);
+        }
         const standings = await jolpica.getStandings(season);
         if (standings.drivers.length > 0) {
+          // Cache full computed payload when roundResults populated (or short TTL if partial)
+          const hasFullDetails = (standings.roundResults?.length ?? 0) > 0;
+          await cache.set(computedKey, standings, {
+            tier: isHistorical && hasFullDetails ? 'historical-season' : 'schedule',
+            ttlSeconds: isHistorical && hasFullDetails ? 86400 * 7 : hasFullDetails ? 600 : 120,
+            staleWhileRevalidateSeconds: 86400,
+            persistLongTerm: isHistorical && hasFullDetails,
+          });
           c.header('Cache-Control', isHistorical ? 'public, max-age=86400' : 'public, max-age=600');
           return c.json(standings);
         }
@@ -267,13 +338,26 @@ export function createWorkerApp() {
 
   app.get('/api/calendar/:season', async (c) => {
     const season = Number(c.req.param('season')) || 2026;
+    const isHistorical = season < new Date().getUTCFullYear();
 
     if (c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { jolpica } = makeAdapters(c.env ?? {}, getWaitUntil(c));
+        const { cache, jolpica } = makeAdapters(c.env ?? {}, getWaitUntil(c));
+        const computedKey = `jolpica:calendar:computed:v2:${season}`;
+        const cached = await cache.get<ReturnType<typeof buildReplayCalendar>>(computedKey);
+        if (cached && Date.now() < cached.expiresAtMs && cached.value.races.length > 0) {
+          c.header('Cache-Control', isHistorical ? 'public, max-age=86400' : 'public, max-age=3600');
+          return c.json(cached.value);
+        }
         const cal = await jolpica.getCalendar(season);
         if (cal.races.length > 0) {
-          c.header('Cache-Control', 'public, max-age=3600');
+          await cache.set(computedKey, cal, {
+            tier: isHistorical ? 'historical-season' : 'schedule',
+            ttlSeconds: isHistorical ? 86400 * 7 : 3600,
+            staleWhileRevalidateSeconds: 86400,
+            persistLongTerm: isHistorical,
+          });
+          c.header('Cache-Control', isHistorical ? 'public, max-age=86400' : 'public, max-age=3600');
           return c.json(cal);
         }
       } catch (err) {

@@ -1009,6 +1009,33 @@ export class OpenF1Adapter {
 
     const emptyResult = <T,>() => ({ data: [] as T[], hit: false, stale: false });
 
+    const isRaceOrSprint =
+      targetSession.sessionType === 'Race' ||
+      targetSession.sessionName.toLowerCase().includes('sprint');
+
+    // OpenF1 /intervals returns ~35,000 rows (~4 MB) per Grand Prix (every 4s per car).
+    // Downsampling to 1 sample per driver per 30s + each driver's final reading reduces
+    // KV/D1 payload & Worker CPU by ~25x while keeping lap-by-lap scrubbing accurate.
+    const downsampleIntervals = (raw: OpenF1Interval[], bucketMs = 30_000): OpenF1Interval[] => {
+      if (raw.length <= 1500) return raw;
+      const keptByDriverBucket = new Map<string, OpenF1Interval>();
+      const latestByDriver = new Map<number, { item: OpenF1Interval; ms: number }>();
+      for (const iv of raw) {
+        const ms = parseTimestampMs(iv.date) ?? 0;
+        const bucket = Math.floor(ms / bucketMs);
+        keptByDriverBucket.set(`${iv.driver_number}:${bucket}`, iv);
+        const prev = latestByDriver.get(iv.driver_number);
+        if (!prev || ms >= prev.ms) {
+          latestByDriver.set(iv.driver_number, { item: iv, ms });
+        }
+      }
+      const dedup = new Set<OpenF1Interval>(keptByDriverBucket.values());
+      for (const { item } of latestByDriver.values()) {
+        dedup.add(item);
+      }
+      return [...dedup];
+    };
+
     // Catch transient upstream errors OUTSIDE withCache so failed/429 requests
     // never poison L1/KV/D1 caches with empty arrays for 7 days.
     const [drivers, positions, intervals, laps, stints, pits, rc, weather] = await Promise.all([
@@ -1026,9 +1053,18 @@ export class OpenF1Adapter {
         () => this.http.getJson<OpenF1Position[]>(`${this.baseUrl}/position?session_key=${sk}`),
         { shouldCache: (arr) => Array.isArray(arr) && arr.length > 0 }
       ),
-      withCache(this.cache, `openf1:iv:${sk}`, tier, () =>
-        this.http.getJson<OpenF1Interval[]>(`${this.baseUrl}/intervals?session_key=${sk}`)
-      ).catch(() => emptyResult<OpenF1Interval>()),
+      isRaceOrSprint
+        ? withCache(
+            this.cache,
+            `openf1:iv:v2:${sk}`,
+            tier,
+            async () =>
+              downsampleIntervals(
+                await this.http.getJson<OpenF1Interval[]>(`${this.baseUrl}/intervals?session_key=${sk}`)
+              ),
+            { shouldCache: (arr) => Array.isArray(arr) && arr.length > 0 }
+          ).catch(() => emptyResult<OpenF1Interval>())
+        : Promise.resolve(emptyResult<OpenF1Interval>()),
       withCache(
         this.cache,
         `openf1:laps:${sk}`,

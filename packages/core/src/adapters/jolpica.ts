@@ -531,8 +531,8 @@ export class JolpicaAdapter {
     this.http =
       options?.http ??
       new RateLimitedHttpClient({
-        maxRequests: 2,
-        windowMs: 1100,
+        maxRequests: 3,
+        windowMs: 1050,
         maxRetries: 2,
         timeoutMs: 9000,
       });
@@ -623,16 +623,17 @@ export class JolpicaAdapter {
           offsets.push(off);
         }
 
-        // Fetch remaining pages sequentially through RateLimitedHttpClient
-        for (const off of offsets) {
-          try {
-            const page = await this.http.getJson<ResultsPage>(
-              `${this.baseUrl}/${season}/results.json?limit=100&offset=${off}`
-            );
-            allRaces.push(...page.MRData.RaceTable.Races);
-          } catch {
-            break;
-          }
+        // Fetch remaining pages concurrently through RateLimitedHttpClient
+        const remainingPages = await Promise.all(
+          offsets.map((off) =>
+            this.http
+              .getJson<ResultsPage>(`${this.baseUrl}/${season}/results.json?limit=100&offset=${off}`)
+              .then((page) => page.MRData.RaceTable.Races)
+              .catch(() => [] as JolpicaRaceRaw[])
+          )
+        );
+        for (const races of remainingPages) {
+          allRaces.push(...races);
         }
 
         // Merge races split across page boundaries by round number

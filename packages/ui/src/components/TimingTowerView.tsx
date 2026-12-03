@@ -158,9 +158,11 @@ export function TimingTowerView() {
     };
   }, [client, selectedSessionKey, scrubLap, startLoading]);
 
-  // Fetch full tire stints for TyreStrategyGantt whenever selectedSessionKey changes
+  // Fetch tyre stints AFTER the main timing snapshot finishes for this session
+  // so cold session loads don't compete for OpenF1's 3 req/s rate limit and stints hits warm cache.
+  const loadedSnapshotKey = snapshot?.session.sessionKey;
   useEffect(() => {
-    if (selectedSessionKey === undefined) return;
+    if (selectedSessionKey === undefined || loadedSnapshotKey !== selectedSessionKey) return;
     let active = true;
     client
       .getStintAnalysis(selectedSessionKey)
@@ -171,7 +173,7 @@ export function TimingTowerView() {
     return () => {
       active = false;
     };
-  }, [client, selectedSessionKey]);
+  }, [client, selectedSessionKey, loadedSnapshotKey]);
 
   // Subscribe to SSE live updates when on Web and session is live
   useEffect(() => {
