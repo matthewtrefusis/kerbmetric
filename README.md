@@ -4,7 +4,7 @@
 
 # KerbMetric
 
-Cross-platform Formula 1 pit-wall suite for **live timing**, **lap-by-lap telemetry comparison**, **1950–2026 championship analytics**, and **real GPS circuit exploration** — deployed on **Cloudflare Workers** (Hono + KV + D1 + Durable Objects) and as a native desktop application with **Tauri v2** (Rust + SQLite + System Tray + OS Notifications).
+Cross-platform Formula 1 pit-wall suite for **timing tower & race replay**, **lap-by-lap telemetry comparison**, **1950–2026 championship analytics**, and **real GPS circuit exploration** — deployed on **Cloudflare Workers** (Hono + KV + D1 + Durable Objects) and as a native desktop application with **Tauri v2** (Rust + SQLite + System Tray + OS Notifications).
 
 - **Live Production App:** [kerbmetric.matthewtrefusis.com](https://kerbmetric.matthewtrefusis.com)
 - **Dev Preview (auto-deployed on `main`):** [kerbmetric-dev.matthewtrefusis.workers.dev](https://kerbmetric-dev.matthewtrefusis.workers.dev)
@@ -15,10 +15,10 @@ Cross-platform Formula 1 pit-wall suite for **live timing**, **lap-by-lap teleme
 
 ## Key Capabilities
 
-- **Command Center (Live Timing & Replay):**
+- **Command Center (Timing Tower & Race Replay):**
   - Virtualized 60fps timing tower with purple/green/yellow sector & mini-sector indicators, tire compound/age, pit counts, and DRS/PIT badges.
-  - Live SVG track map, Tyre Strategy Gantt timeline, FIA Race Control feed, and sanitized track weather telemetry (air/track temps, session ranges, wind compass & speed).
-  - Full **Replay Scrubber (1×–10×)** when no live session is active, plus SSE streaming via Cloudflare Durable Objects (`LiveSessionHub`).
+  - SVG track map, Tyre Strategy Gantt timeline, FIA Race Control feed, and sanitized track weather telemetry (air/track temps, session ranges, wind compass & speed).
+  - **1×–10× Lap-by-Lap Race Replay** for all completed 2023–present sessions on the free OpenF1 tier. *(Note: OpenF1 restricts real-time data during an active session to paid API accounts — see [Data Sources & Live Timing Note](#data-sources--caching) below.)*
 - **Telemetry Studio:**
   - Synchronized 60fps High-DPI Canvas 4-channel telemetry traces (**Speed**, **Delta-Time** with shaded advantage regions, **Throttle/Brake**, **Gear & DRS**) with crosshair HUD and zoom.
   - Crosshair-synced **Circuit Dominance Heatmap**, linear-regression **Tire Degradation** slopes, virtualized lap ledger, shareable deep links, and CSV/JSON export.
@@ -114,7 +114,8 @@ pnpm deploy:prod
 
 ## Data Sources & Caching
 
-- **Live & Telemetry Data (2023–present):** [OpenF1 API](https://openf1.org)
+- **Post-Session Telemetry & Timing (2023–present):** [OpenF1 API](https://openf1.org)
+  - **Free tier note:** OpenF1 serves historical/completed sessions for free (available shortly after a session ends), which powers KerbMetric's full race replay and telemetry studio. **Real-time timing during an active F1 session is restricted by OpenF1 to paid/authenticated accounts** — on the free tier, KerbMetric cannot stream live in-progress races and instead runs in Replay Mode on completed sessions.
 - **Historical Standings, Results & Calendars (1950–present):** [Jolpica F1 API](https://github.com/jolpica/jolpica-f1) (Ergast-compatible)
 - **Circuit GPS Geometry:** [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits)
 - **Multi-Tier Caching:** Client memory cache → Cloudflare Edge Cache API → Cloudflare KV → Cloudflare D1 (web) / local SQLite (desktop), with request deduplication and rate-limit backoff.
