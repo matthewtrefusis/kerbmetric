@@ -14,6 +14,7 @@ import {
   formatSectorTime,
   telemetryComparisonToCsv,
   telemetryComparisonToJson,
+  type SessionInfo,
   type StintAnalysisResponse,
   type TelemetryComparisonResponse,
   type TireCompound,
@@ -34,20 +35,46 @@ const COMPOUND_COLORS: Record<TireCompound, string> = {
 export function TelemetryStudioView() {
   const { client, platform, telemetryParams, openTelemetryComparison, buildShareUrl, showToast } = useApex();
 
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [comparison, setComparison] = useState<TelemetryComparisonResponse | null>(null);
+  const [loadingTelemetry, setLoadingTelemetry] = useState(true);
   const [stintsData, setStintsData] = useState<StintAnalysisResponse | null>(null);
   const [hideOutliers, setHideOutliers] = useState(true);
   const [stintDriverFilter, setStintDriverFilter] = useState<'COMPARED' | 'ALL'>('COMPARED');
 
   useEffect(() => {
     let active = true;
-    client.getTelemetryComparison(telemetryParams).then((res) => {
-      if (active) setComparison(res);
+    client.getSessions().then((list) => {
+      if (active) setSessions(list);
     });
     return () => {
       active = false;
     };
+  }, [client]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingTelemetry(true);
+    client
+      .getTelemetryComparison(telemetryParams)
+      .then((res) => {
+        if (!active) return;
+        setComparison(res);
+        setLoadingTelemetry(false);
+      })
+      .catch(() => {
+        if (active) setLoadingTelemetry(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [client, telemetryParams]);
+
+  const activeSessionKey = comparison?.sessionKey ?? telemetryParams.sessionKey;
+  const activeDriver1 = comparison?.driverA.driverNumber ?? telemetryParams.driver1;
+  const activeDriver2 = comparison?.driverB.driverNumber ?? telemetryParams.driver2;
+  const activeLap1 = comparison?.driverA.lapNumber ?? telemetryParams.lap1;
+  const activeLap2 = comparison?.driverB.lapNumber ?? telemetryParams.lap2;
 
   useEffect(() => {
     let active = true;
@@ -91,11 +118,9 @@ export function TelemetryStudioView() {
     if (!stintsData) return [];
     if (stintDriverFilter === 'ALL') return stintsData.stints;
     return stintsData.stints.filter(
-      (s) =>
-        s.driverNumber === telemetryParams.driver1 ||
-        s.driverNumber === telemetryParams.driver2
+      (s) => s.driverNumber === activeDriver1 || s.driverNumber === activeDriver2
     );
-  }, [stintsData, stintDriverFilter, telemetryParams.driver1, telemetryParams.driver2]);
+  }, [stintsData, stintDriverFilter, activeDriver1, activeDriver2]);
 
   const filteredLaps = useMemo(() => {
     if (!stintsData) return [];
@@ -103,8 +128,8 @@ export function TelemetryStudioView() {
       .filter((l) => {
         if (
           stintDriverFilter === 'COMPARED' &&
-          l.driverNumber !== telemetryParams.driver1 &&
-          l.driverNumber !== telemetryParams.driver2
+          l.driverNumber !== activeDriver1 &&
+          l.driverNumber !== activeDriver2
         ) {
           return false;
         }
@@ -114,7 +139,7 @@ export function TelemetryStudioView() {
         return true;
       })
       .sort((a, b) => a.lapNumber - b.lapNumber || a.lapTimeSeconds - b.lapTimeSeconds);
-  }, [stintsData, stintDriverFilter, hideOutliers, telemetryParams.driver1, telemetryParams.driver2]);
+  }, [stintsData, stintDriverFilter, hideOutliers, activeDriver1, activeDriver2]);
 
   const lapDelta = comparison
     ? comparison.driverB.lapTimeSeconds - comparison.driverA.lapTimeSeconds
@@ -130,14 +155,44 @@ export function TelemetryStudioView() {
             TELEMETRY STUDIO
           </span>
 
+          {sessions.length > 0 && (
+            <select
+              id="telemetry-session-select"
+              className="select-input"
+              value={activeSessionKey || ''}
+              onChange={(e) =>
+                openTelemetryComparison({
+                  sessionKey: Number(e.target.value),
+                  driver1: 0,
+                  driver2: 0,
+                  lap1: undefined,
+                  lap2: undefined,
+                })
+              }
+            >
+              {sessions.map((s) => (
+                <option key={s.sessionKey} value={s.sessionKey}>
+                  {s.year} · {s.countryName} ({s.circuitShortName}) · {s.sessionName}
+                </option>
+              ))}
+            </select>
+          )}
+
           {/* Driver A */}
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>DRIVER A</span>
             <select
               id="telemetry-driver-a"
               className="select-input"
-              value={telemetryParams.driver1}
-              onChange={(e) => openTelemetryComparison({ driver1: Number(e.target.value) })}
+              value={activeDriver1 || ''}
+              onChange={(e) =>
+                openTelemetryComparison({
+                  sessionKey: activeSessionKey,
+                  driver1: Number(e.target.value),
+                  driver2: activeDriver2,
+                  lap1: undefined,
+                })
+              }
             >
               {(comparison?.availableDrivers ?? []).map((d) => (
                 <option key={d.driverNumber} value={d.driverNumber}>
@@ -150,12 +205,19 @@ export function TelemetryStudioView() {
           <select
             aria-label="Driver A Lap"
             className="select-input mono"
-            value={telemetryParams.lap1 ?? 46}
-            onChange={(e) => openTelemetryComparison({ lap1: Number(e.target.value) })}
+            value={activeLap1 ?? ''}
+            onChange={(e) =>
+              openTelemetryComparison({
+                sessionKey: activeSessionKey,
+                driver1: activeDriver1,
+                driver2: activeDriver2,
+                lap1: Number(e.target.value),
+              })
+            }
           >
             {(
-              comparison?.availableDrivers.find((d) => d.driverNumber === telemetryParams.driver1)
-                ?.availableLaps ?? [46]
+              comparison?.availableDrivers.find((d) => d.driverNumber === activeDriver1)
+                ?.availableLaps ?? (activeLap1 ? [activeLap1] : [])
             ).map((l) => (
               <option key={l} value={l}>
                 Lap {l}
@@ -169,10 +231,11 @@ export function TelemetryStudioView() {
             title="Swap drivers"
             onClick={() =>
               openTelemetryComparison({
-                driver1: telemetryParams.driver2,
-                driver2: telemetryParams.driver1,
-                lap1: telemetryParams.lap2,
-                lap2: telemetryParams.lap1,
+                sessionKey: activeSessionKey,
+                driver1: activeDriver2,
+                driver2: activeDriver1,
+                lap1: activeLap2,
+                lap2: activeLap1,
               })
             }
           >
@@ -185,8 +248,15 @@ export function TelemetryStudioView() {
             <select
               id="telemetry-driver-b"
               className="select-input"
-              value={telemetryParams.driver2}
-              onChange={(e) => openTelemetryComparison({ driver2: Number(e.target.value) })}
+              value={activeDriver2 || ''}
+              onChange={(e) =>
+                openTelemetryComparison({
+                  sessionKey: activeSessionKey,
+                  driver1: activeDriver1,
+                  driver2: Number(e.target.value),
+                  lap2: undefined,
+                })
+              }
             >
               {(comparison?.availableDrivers ?? []).map((d) => (
                 <option key={d.driverNumber} value={d.driverNumber}>
@@ -199,18 +269,31 @@ export function TelemetryStudioView() {
           <select
             aria-label="Driver B Lap"
             className="select-input mono"
-            value={telemetryParams.lap2 ?? 47}
-            onChange={(e) => openTelemetryComparison({ lap2: Number(e.target.value) })}
+            value={activeLap2 ?? ''}
+            onChange={(e) =>
+              openTelemetryComparison({
+                sessionKey: activeSessionKey,
+                driver1: activeDriver1,
+                driver2: activeDriver2,
+                lap2: Number(e.target.value),
+              })
+            }
           >
             {(
-              comparison?.availableDrivers.find((d) => d.driverNumber === telemetryParams.driver2)
-                ?.availableLaps ?? [47]
+              comparison?.availableDrivers.find((d) => d.driverNumber === activeDriver2)
+                ?.availableLaps ?? (activeLap2 ? [activeLap2] : [])
             ).map((l) => (
               <option key={l} value={l}>
                 Lap {l}
               </option>
             ))}
           </select>
+
+          {loadingTelemetry && (
+            <span className="mono" style={{ fontSize: 11, color: 'var(--accent-cyan)' }}>
+              Loading car telemetry…
+            </span>
+          )}
         </div>
 
         <div className="telemetry-controls-group">

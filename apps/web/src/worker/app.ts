@@ -52,9 +52,19 @@ export function createWorkerApp() {
       try {
         const { openf1 } = makeAdapters(c.env ?? {});
         const liveSessions = await openf1.getLatestSessions(year);
-        if (liveSessions.length > 0) {
+        const now = Date.now();
+        // Keep started Race, Qualifying, and Sprint sessions (most recent first)
+        const started = liveSessions
+          .filter(
+            (s) =>
+              Date.parse(s.dateStart) <= now &&
+              (s.sessionType === 'Race' || s.sessionType === 'Qualifying' || s.sessionName.includes('Sprint'))
+          )
+          .sort((a, b) => b.dateStart.localeCompare(a.dateStart));
+
+        if (started.length > 0) {
           c.header('Cache-Control', 'public, max-age=300');
-          return c.json([...REPLAY_SESSIONS, ...liveSessions.slice(-12).reverse()]);
+          return c.json([...started.slice(0, 36), ...REPLAY_SESSIONS]);
         }
       } catch {
         // Fallback to replay sessions
@@ -69,9 +79,9 @@ export function createWorkerApp() {
     const sessionKey = sessionKeyParam ? Number(sessionKeyParam) : undefined;
     const replayLap = replayLapParam ? Number(replayLapParam) : undefined;
 
-    // Replay sessions (99100..99199) or explicit replayLap scrubbers resolve instantaneously
-    if ((sessionKey && sessionKey >= 99100 && sessionKey <= 99199) || replayLap !== undefined) {
-      const snap = buildReplayLiveSnapshot(replayLap ?? 38, sessionKey ?? 99101);
+    // Explicit synthetic replay sessions (99100..99199)
+    if (sessionKey && sessionKey >= 99100 && sessionKey <= 99199) {
+      const snap = buildReplayLiveSnapshot(replayLap ?? 38, sessionKey);
       c.header('Cache-Control', 'public, max-age=5');
       return c.json(snap);
     }
@@ -79,9 +89,9 @@ export function createWorkerApp() {
     if (c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
         const { openf1 } = makeAdapters(c.env ?? {});
-        const snap = await openf1.getLatestLiveSnapshot(sessionKey);
+        const snap = await openf1.getLatestLiveSnapshot(sessionKey, replayLap);
         if (snap && snap.timingTower.length > 0) {
-          c.header('Cache-Control', snap.mode === 'live' ? 'public, max-age=6' : 'public, max-age=60');
+          c.header('Cache-Control', snap.mode === 'live' ? 'public, max-age=6' : 'public, max-age=300');
           return c.json(snap);
         }
       } catch {
@@ -89,7 +99,7 @@ export function createWorkerApp() {
       }
     }
 
-    return c.json(buildReplayLiveSnapshot(38, 99101));
+    return c.json(buildReplayLiveSnapshot(replayLap ?? 38, 99101));
   });
 
   app.get('/api/live/stream', async (c) => {
@@ -122,13 +132,18 @@ export function createWorkerApp() {
   });
 
   app.get('/api/telemetry/compare', async (c) => {
-    const sessionKey = Number(c.req.query('sessionKey') ?? '99101');
-    const driver1 = Number(c.req.query('driver1') ?? '4');
-    const driver2 = Number(c.req.query('driver2') ?? '1');
+    const rawSk = Number(c.req.query('sessionKey') ?? '0');
+    const sessionKey = rawSk > 0 ? rawSk : undefined;
+    const rawD1 = Number(c.req.query('driver1') ?? '0');
+    const rawD2 = Number(c.req.query('driver2') ?? '0');
+    const driver1 = rawD1 > 0 ? rawD1 : undefined;
+    const driver2 = rawD2 > 0 ? rawD2 : undefined;
     const lap1 = c.req.query('lap1') ? Number(c.req.query('lap1')) : undefined;
     const lap2 = c.req.query('lap2') ? Number(c.req.query('lap2')) : undefined;
 
-    if (sessionKey < 99100 && c.env?.DISABLE_UPSTREAM !== 'true') {
+    const isSyntheticReplay = sessionKey !== undefined && sessionKey >= 99100 && sessionKey <= 99199;
+
+    if (!isSyntheticReplay && c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
         const { openf1 } = makeAdapters(c.env ?? {});
         const cmp = await openf1.getTelemetryComparison({ sessionKey, driver1, driver2, lap1, lap2 });
@@ -142,26 +157,45 @@ export function createWorkerApp() {
     }
 
     c.header('Cache-Control', 'public, max-age=300');
-    return c.json(buildReplayTelemetryComparison({ sessionKey, driver1, driver2, lap1, lap2 }));
+    return c.json(
+      buildReplayTelemetryComparison({
+        sessionKey: sessionKey ?? 99101,
+        driver1: driver1 ?? 4,
+        driver2: driver2 ?? 1,
+        lap1,
+        lap2,
+      })
+    );
   });
 
   app.get('/api/telemetry/stints', async (c) => {
-    const sessionKey = Number(c.req.query('sessionKey') ?? '99101');
+    const rawSk = Number(c.req.query('sessionKey') ?? '0');
+    const isSyntheticReplay = rawSk >= 99100 && rawSk <= 99199;
 
-    if (sessionKey < 99100 && c.env?.DISABLE_UPSTREAM !== 'true') {
+    if (!isSyntheticReplay && c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
         const { openf1 } = makeAdapters(c.env ?? {});
-        const analysis = await openf1.getStintAnalysis(sessionKey);
-        if (analysis) {
-          c.header('Cache-Control', 'public, max-age=600');
-          return c.json(analysis);
+        let targetKey = rawSk > 0 ? rawSk : undefined;
+        if (!targetKey) {
+          const sessions = await openf1.getLatestSessions();
+          const now = Date.now();
+          targetKey = sessions
+            .filter((s) => Date.parse(s.dateStart) <= now && s.sessionType === 'Race')
+            .sort((a, b) => b.dateStart.localeCompare(a.dateStart))[0]?.sessionKey;
+        }
+        if (targetKey) {
+          const analysis = await openf1.getStintAnalysis(targetKey);
+          if (analysis) {
+            c.header('Cache-Control', 'public, max-age=600');
+            return c.json(analysis);
+          }
         }
       } catch {
         // Fallback to replay stints
       }
     }
 
-    return c.json(buildReplayStintAnalysis(sessionKey));
+    return c.json(buildReplayStintAnalysis(rawSk > 0 ? rawSk : 99101));
   });
 
   app.get('/api/standings/:season', async (c) => {

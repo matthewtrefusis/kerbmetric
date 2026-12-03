@@ -145,6 +145,7 @@ export function CalendarExplorerView() {
           >
             <option value={2026}>2026 Calendar</option>
             <option value={2025}>2025 Calendar</option>
+            <option value={2024}>2024 Calendar</option>
           </select>
         </div>
 
@@ -345,6 +346,33 @@ export function CalendarExplorerView() {
                   </div>
                 </div>
               </div>
+
+              {/* Key Named Corners */}
+              {circuitMeta.keyCorners && circuitMeta.keyCorners.length > 0 && (
+                <div>
+                  <div className="metric-label" style={{ marginBottom: 6 }}>
+                    SIGNATURE CORNERS
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {circuitMeta.keyCorners.map((c) => (
+                      <span
+                        key={`${c.number}-${c.name}`}
+                        className="mono"
+                        style={{
+                          fontSize: 10.5,
+                          padding: '3px 8px',
+                          borderRadius: 4,
+                          background: 'var(--bg-inset)',
+                          border: '1px solid var(--border-subtle)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <strong style={{ color: 'var(--text-primary)' }}>T{c.number}</strong> · {c.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Weekend Session Timetable + Reminders */}
               <div>

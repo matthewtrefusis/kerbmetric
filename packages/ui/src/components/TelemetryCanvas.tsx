@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 import {
   formatDelta,
+  getCircuitMetadata,
   type TelemetryComparisonResponse,
 } from '@apextelemetry/core';
 
@@ -127,6 +128,28 @@ export function TelemetryCanvas({ comparison }: TelemetryCanvasProps) {
         ctx.font = '600 10px "JetBrains Mono", monospace';
         ctx.fillText(label, sx + 4, 24);
       }
+    }
+
+    // Circuit signature corner annotations along top of Speed channel
+    const circuitMeta = getCircuitMetadata(comparison.circuitId);
+    if (circuitMeta.keyCorners) {
+      for (const corner of circuitMeta.keyCorners) {
+        const cDist = corner.distanceRatio * comparison.circuitLengthM;
+        if (cDist > minDist + distSpan * 0.03 && cDist < maxDist - distSpan * 0.03) {
+          const cx = xOf(cDist);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx, 28);
+          ctx.lineTo(cx, 184);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.78)';
+          ctx.font = '500 9px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`T${corner.number}`, cx, 180);
+        }
+      }
+      ctx.textAlign = 'left';
     }
 
     // Draw each channel frame & traces

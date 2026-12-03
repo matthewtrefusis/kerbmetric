@@ -52,13 +52,13 @@ export function TimingTowerView() {
   const { client, platform, openTelemetryComparison, preferences, showToast } = useApex();
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const [selectedSessionKey, setSelectedSessionKey] = useState<number>(99101);
+  const [selectedSessionKey, setSelectedSessionKey] = useState<number | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<LiveSessionSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedDriver, setSelectedDriver] = useState<number | null>(null);
 
-  // Replay simulation controls
-  const [replayLap, setReplayLap] = useState<number>(38);
+  // Replay simulation / real-GP lap scrubber controls
+  const [scrubLap, setScrubLap] = useState<number | undefined>(undefined);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playSpeed, setPlaySpeed] = useState<number>(1);
   const [rcFilter, setRcFilter] = useState<'ALL' | 'FLAGS' | 'PENALTIES'>('ALL');
@@ -69,21 +69,25 @@ export function TimingTowerView() {
     client.getSessions().then((list) => {
       if (!active) return;
       setSessions(list);
-      if (list.length > 0 && !list.some((s) => s.sessionKey === selectedSessionKey)) {
-        setSelectedSessionKey(list[0]!.sessionKey);
+      if (list.length > 0) {
+        setSelectedSessionKey((prev) =>
+          prev !== undefined && list.some((s) => s.sessionKey === prev)
+            ? prev
+            : list[0]!.sessionKey
+        );
       }
     });
     return () => {
       active = false;
     };
-  }, [client, selectedSessionKey]);
+  }, [client]);
 
-  // Fetch snapshot whenever session or replayLap changes
+  // Fetch snapshot whenever session or scrubLap changes
   useEffect(() => {
     let active = true;
     setLoading(true);
     client
-      .getLiveSnapshot({ sessionKey: selectedSessionKey, replayLap })
+      .getLiveSnapshot({ sessionKey: selectedSessionKey, replayLap: scrubLap })
       .then((snap) => {
         if (!active) return;
         setSnapshot(snap);
@@ -95,9 +99,9 @@ export function TimingTowerView() {
     return () => {
       active = false;
     };
-  }, [client, selectedSessionKey, replayLap]);
+  }, [client, selectedSessionKey, scrubLap]);
 
-  // Subscribe to SSE live updates when on Web and not in replay playback
+  // Subscribe to SSE live updates when on Web and session is live
   useEffect(() => {
     if (snapshot?.mode !== 'live') return;
     const unsubscribe = client.subscribeLiveStream(selectedSessionKey, (next) => {
@@ -106,18 +110,19 @@ export function TimingTowerView() {
     return unsubscribe;
   }, [client, selectedSessionKey, snapshot?.mode]);
 
-  // Replay playback ticker
+  // Replay playback ticker (works for both real OpenF1 races and offline replay!)
   useEffect(() => {
     if (!isPlaying || !snapshot) return;
-    const intervalMs = Math.max(250, Math.round(1400 / playSpeed));
+    const intervalMs = Math.max(350, Math.round(1400 / playSpeed));
     const timer = setInterval(() => {
-      setReplayLap((prev) => {
+      setScrubLap((prev) => {
         const total = snapshot.totalLaps || 52;
-        if (prev >= total) {
+        const cur = prev ?? 1;
+        if (cur >= total) {
           setIsPlaying(false);
           return total;
         }
-        return prev + 1;
+        return cur + 1;
       });
     }, intervalMs);
     return () => clearInterval(timer);
@@ -179,15 +184,15 @@ export function TimingTowerView() {
 
   const handleRowCompare = (entry: TimingTowerEntry) => {
     setSelectedDriver(entry.driverNumber);
-    const leaderNum = snapshot?.timingTower[0]?.driverNumber ?? 4;
+    const leaderNum = snapshot?.timingTower[0]?.driverNumber ?? 12;
     const secondNum = snapshot?.timingTower[1]?.driverNumber ?? 1;
     const compareAgainst = entry.driverNumber === leaderNum ? secondNum : leaderNum;
     openTelemetryComparison({
-      sessionKey: snapshot?.session.sessionKey ?? selectedSessionKey,
+      sessionKey: snapshot?.session.sessionKey ?? selectedSessionKey ?? 0,
       driver1: entry.driverNumber,
       driver2: compareAgainst,
-      lap1: Math.max(2, (snapshot?.currentLap ?? 40) - 1),
-      lap2: Math.max(2, (snapshot?.currentLap ?? 40) - 1),
+      lap1: undefined,
+      lap2: undefined,
     });
   };
 
@@ -216,15 +221,16 @@ export function TimingTowerView() {
           <select
             id="session-selector"
             className="select-input"
-            value={selectedSessionKey}
+            value={selectedSessionKey ?? snapshot?.session.sessionKey ?? ''}
             onChange={(e) => {
               setIsPlaying(false);
+              setScrubLap(undefined);
               setSelectedSessionKey(Number(e.target.value));
             }}
           >
             {sessions.map((s) => (
               <option key={s.sessionKey} value={s.sessionKey}>
-                {s.year} · {s.circuitShortName} · {s.sessionName}
+                {s.year} · {s.countryName} ({s.circuitShortName}) · {s.sessionName}
               </option>
             ))}
           </select>
@@ -243,8 +249,15 @@ export function TimingTowerView() {
             id="replay-play-btn"
             type="button"
             className="btn btn-sm btn-primary"
-            onClick={() => setIsPlaying((p) => !p)}
-            title={isPlaying ? 'Pause Replay' : 'Play Replay'}
+            onClick={() => {
+              setIsPlaying((p) => {
+                if (!p && (scrubLap === undefined || scrubLap >= (snapshot?.totalLaps ?? 52))) {
+                  setScrubLap(1);
+                }
+                return !p;
+              });
+            }}
+            title={isPlaying ? 'Pause Replay' : 'Play Lap-by-Lap Replay'}
           >
             {isPlaying ? <Pause size={13} /> : <Play size={13} />}
             {isPlaying ? 'Pause' : 'Replay'}
@@ -254,7 +267,7 @@ export function TimingTowerView() {
             className="btn btn-sm btn-icon"
             onClick={() => {
               setIsPlaying(false);
-              setReplayLap(1);
+              setScrubLap(1);
             }}
             title="Restart from Lap 1"
           >
@@ -266,11 +279,11 @@ export function TimingTowerView() {
             className="range-slider"
             min={1}
             max={snapshot?.totalLaps ?? 52}
-            value={replayLap}
-            onChange={(e) => setReplayLap(Number(e.target.value))}
+            value={scrubLap ?? snapshot?.currentLap ?? 1}
+            onChange={(e) => setScrubLap(Number(e.target.value))}
           />
           <span className="mono" style={{ fontSize: 12, minWidth: 78, textAlign: 'right' }}>
-            LAP {snapshot?.currentLap ?? replayLap}/{snapshot?.totalLaps ?? 52}
+            LAP {snapshot?.currentLap ?? scrubLap ?? 1}/{snapshot?.totalLaps ?? 52}
           </span>
           <select
             aria-label="Replay speed"

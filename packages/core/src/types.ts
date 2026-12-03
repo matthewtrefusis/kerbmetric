@@ -96,6 +96,8 @@ export interface TimingTowerEntry {
   speedTrapKph: number | null;
   lapNumber: number;
   retired: boolean;
+  headshotUrl?: string;
+  miniSectors?: Array<'purple' | 'green' | 'yellow' | 'pit' | 'none'>;
 }
 
 export interface RaceControlMessage {
@@ -363,6 +365,8 @@ export interface CircuitMetadata {
   startFinishPoint: [number, number];
   /** Sector split markers in 320x200 coordinate space */
   sectorMarkers: Array<{ label: string; x: number; y: number }>;
+  /** Notable named corners with normalized distance ratio (0..1) */
+  keyCorners?: Array<{ number: number; name: string; distanceRatio: number }>;
 }
 
 export interface CalendarResponse {

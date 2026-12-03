@@ -46,11 +46,9 @@ const ApexContext = createContext<ApexContextValue | null>(null);
 
 function readInitialRoute(): { view: AppView; telemetry: TelemetryRouteParams } {
   const defaultTelemetry: TelemetryRouteParams = {
-    sessionKey: 99101,
-    driver1: 4,
-    driver2: 1,
-    lap1: 46,
-    lap2: 47,
+    sessionKey: 0,
+    driver1: 0,
+    driver2: 0,
   };
 
   if (typeof window === 'undefined') {

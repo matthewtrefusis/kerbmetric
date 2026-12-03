@@ -1,4 +1,5 @@
 import { type CacheStore, MemoryCacheStore, withCache } from '../cache.js';
+import { getCircuitMetadata, resolveCircuitId } from '../data/circuits.js';
 import { RateLimitedHttpClient } from '../http.js';
 import type {
   DeltaPoint,
@@ -71,6 +72,9 @@ export interface OpenF1Lap {
   duration_sector_1: number | null;
   duration_sector_2: number | null;
   duration_sector_3: number | null;
+  segments_sector_1?: Array<number | null>;
+  segments_sector_2?: Array<number | null>;
+  segments_sector_3?: Array<number | null>;
   i1_speed?: number | null;
   i2_speed?: number | null;
   st_speed?: number | null;
@@ -101,7 +105,7 @@ export interface OpenF1CarData {
   brake: number;
   n_gear: number;
   rpm: number;
-  drs: number;
+  drs: number | null;
 }
 
 export interface OpenF1RaceControl {
@@ -148,11 +152,17 @@ export function normalizeTeamColor(raw: string | null | undefined, fallback = '#
   return fallback;
 }
 
+function mapSegmentCode(code: number | null | undefined): 'purple' | 'green' | 'yellow' | 'pit' | 'none' {
+  if (code === 2051) return 'purple';
+  if (code === 2049) return 'green';
+  if (code === 2048) return 'yellow';
+  if (code === 2064) return 'pit';
+  return 'none';
+}
+
 export function parseOpenF1Session(raw: OpenF1Session): SessionInfo {
-  const circuitId = raw.circuit_short_name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_|_$/g, '');
+  const circuitId = resolveCircuitId(raw.circuit_short_name || raw.location);
+  const meta = getCircuitMetadata(circuitId);
 
   return {
     sessionKey: raw.session_key,
@@ -169,6 +179,7 @@ export function parseOpenF1Session(raw: OpenF1Session): SessionInfo {
     dateStart: raw.date_start,
     dateEnd: raw.date_end,
     gmtOffset: raw.gmt_offset,
+    totalLaps: raw.session_type === 'Race' ? meta.laps : undefined,
   };
 }
 
@@ -199,7 +210,8 @@ function formatGap(value: number | string | null, isLeader: boolean): { text: st
 
 /**
  * Combines OpenF1 streams (drivers, positions, intervals, laps, stints, pits)
- * into a sorted, fully-annotated TimingTowerEntry array with purple/green/yellow indicators.
+ * into a sorted, fully-annotated TimingTowerEntry array with purple/green/yellow
+ * sector indicators, mini-sector segments, and optional lap-by-lap cutoff filtering.
  */
 export function buildTimingTowerFromOpenF1(input: {
   drivers: OpenF1Driver[];
@@ -208,9 +220,12 @@ export function buildTimingTowerFromOpenF1(input: {
   laps: OpenF1Lap[];
   stints: OpenF1Stint[];
   pits: OpenF1Pit[];
+  targetLap?: number;
 }): {
   timingTower: TimingTowerEntry[];
   currentLap: number;
+  maxAvailableLap: number;
+  cutoffTimestamp: string | null;
   fastestLapDriverCode: string | null;
   fastestLapSeconds: number | null;
 } {
@@ -219,18 +234,59 @@ export function buildTimingTowerFromOpenF1(input: {
     driverMap.set(d.driver_number, d);
   }
 
-  // Latest position per driver
+  // Determine max completed lap (preferring laps with valid lap_duration to avoid cooldown lap artifacts)
+  let maxCompletedLap = 0;
+  let maxRawLap = 0;
+  for (const l of input.laps) {
+    if (l.lap_number > maxRawLap) maxRawLap = l.lap_number;
+    if (l.lap_duration && l.lap_duration > 0 && l.lap_number > maxCompletedLap) {
+      maxCompletedLap = l.lap_number;
+    }
+  }
+  const maxAvailableLap = maxCompletedLap > 0 ? maxCompletedLap : maxRawLap;
+  const effectiveTargetLap =
+    input.targetLap !== undefined && maxAvailableLap > 0
+      ? Math.max(1, Math.min(maxAvailableLap, Math.round(input.targetLap)))
+      : undefined;
+
+  // Filter laps up to effectiveTargetLap
+  const scopedLaps = effectiveTargetLap
+    ? input.laps.filter((l) => l.lap_number <= effectiveTargetLap)
+    : input.laps;
+
+  // Compute timestamp cutoff corresponding to effectiveTargetLap (median end timestamp of laps on targetLap)
+  let cutoffTimestamp: string | null = null;
+  if (effectiveTargetLap !== undefined && effectiveTargetLap < maxAvailableLap) {
+    const lapEndTimes: number[] = [];
+    for (const l of scopedLaps) {
+      if (l.lap_number === effectiveTargetLap && l.date_start) {
+        const startMs = Date.parse(l.date_start);
+        if (Number.isFinite(startMs)) {
+          lapEndTimes.push(startMs + (l.lap_duration ?? 88) * 1000);
+        }
+      }
+    }
+    if (lapEndTimes.length > 0) {
+      lapEndTimes.sort((a, b) => a - b);
+      // Use P1/front-runner finish timestamp for crisp lap snapshot
+      cutoffTimestamp = new Date(lapEndTimes[Math.min(2, lapEndTimes.length - 1)]!).toISOString();
+    }
+  }
+
+  // Latest position per driver (respecting cutoffTimestamp when scrubbing)
   const latestPos = new Map<number, OpenF1Position>();
   for (const p of input.positions) {
+    if (cutoffTimestamp && p.date > cutoffTimestamp) continue;
     const prev = latestPos.get(p.driver_number);
     if (!prev || p.date >= prev.date) {
       latestPos.set(p.driver_number, p);
     }
   }
 
-  // Latest interval per driver
+  // Latest interval per driver (respecting cutoffTimestamp)
   const latestInterval = new Map<number, OpenF1Interval>();
   for (const iv of input.intervals) {
+    if (cutoffTimestamp && iv.date > cutoffTimestamp) continue;
     const prev = latestInterval.get(iv.driver_number);
     if (!prev || iv.date >= prev.date) {
       latestInterval.set(iv.driver_number, iv);
@@ -246,13 +302,13 @@ export function buildTimingTowerFromOpenF1(input: {
   let overallS3: number | null = null;
   let maxLapNumber = 0;
 
-  for (const lap of input.laps) {
+  for (const lap of scopedLaps) {
     const arr = lapsByDriver.get(lap.driver_number) ?? [];
     arr.push(lap);
     lapsByDriver.set(lap.driver_number, arr);
 
-    if (lap.lap_number > maxLapNumber) maxLapNumber = lap.lap_number;
     if (lap.lap_duration && lap.lap_duration > 0) {
+      if (lap.lap_number > maxLapNumber) maxLapNumber = lap.lap_number;
       if (overallBestLap === null || lap.lap_duration < overallBestLap) {
         overallBestLap = lap.lap_duration;
         overallBestLapDriver = lap.driver_number;
@@ -269,18 +325,24 @@ export function buildTimingTowerFromOpenF1(input: {
     }
   }
 
-  // Latest stint per driver
+  if (maxLapNumber === 0) {
+    maxLapNumber = effectiveTargetLap ?? maxRawLap;
+  }
+
+  // Active stint per driver at maxLapNumber
   const latestStint = new Map<number, OpenF1Stint>();
   for (const s of input.stints) {
+    if (effectiveTargetLap !== undefined && s.lap_start > effectiveTargetLap) continue;
     const prev = latestStint.get(s.driver_number);
     if (!prev || s.stint_number >= prev.stint_number) {
       latestStint.set(s.driver_number, s);
     }
   }
 
-  // Pit stop counts per driver
+  // Pit stop counts per driver up to maxLapNumber
   const pitCounts = new Map<number, number>();
   for (const p of input.pits) {
+    if (effectiveTargetLap !== undefined && p.lap_number > effectiveTargetLap) continue;
     pitCounts.set(p.driver_number, (pitCounts.get(p.driver_number) ?? 0) + 1);
   }
 
@@ -297,7 +359,14 @@ export function buildTimingTowerFromOpenF1(input: {
     const pos = latestPos.get(driverNumber)?.position ?? 99;
     const iv = latestInterval.get(driverNumber);
     const dLaps = (lapsByDriver.get(driverNumber) ?? []).sort((a, b) => a.lap_number - b.lap_number);
-    const lastLap = dLaps[dLaps.length - 1];
+
+    // Pick the most recent COMPLETED lap with timing (skipping cooldown laps with null durations)
+    const lastTimedLap =
+      [...dLaps].reverse().find(
+        (l) =>
+          (l.lap_duration !== null && l.lap_duration > 0) ||
+          (l.duration_sector_1 !== null && l.duration_sector_2 !== null)
+      ) ?? dLaps[dLaps.length - 1];
 
     let pbLap: number | null = null;
     let pbS1: number | null = null;
@@ -320,7 +389,7 @@ export function buildTimingTowerFromOpenF1(input: {
     }
 
     const stint = latestStint.get(driverNumber);
-    const driverLapNum = lastLap?.lap_number ?? maxLapNumber;
+    const driverLapNum = lastTimedLap?.lap_number ?? maxLapNumber;
     const tireAge = stint
       ? Math.max(0, stint.tyre_age_at_start + Math.max(0, driverLapNum - stint.lap_start))
       : 0;
@@ -331,10 +400,18 @@ export function buildTimingTowerFromOpenF1(input: {
       ? { text: '—', seconds: 0 }
       : formatGap(iv?.interval ?? null, false);
 
-    const lastS1 = lastLap?.duration_sector_1 ?? null;
-    const lastS2 = lastLap?.duration_sector_2 ?? null;
-    const lastS3 = lastLap?.duration_sector_3 ?? null;
-    const lastLapDur = lastLap?.lap_duration ?? null;
+    const lastS1 = lastTimedLap?.duration_sector_1 ?? null;
+    const lastS2 = lastTimedLap?.duration_sector_2 ?? null;
+    const lastS3 = lastTimedLap?.duration_sector_3 ?? null;
+    const lastLapDur = lastTimedLap?.lap_duration ?? null;
+
+    const rawSegments = [
+      ...(lastTimedLap?.segments_sector_1 ?? []),
+      ...(lastTimedLap?.segments_sector_2 ?? []),
+      ...(lastTimedLap?.segments_sector_3 ?? []),
+    ];
+    const miniSectors =
+      rawSegments.length > 0 ? rawSegments.map((c) => mapSegmentCode(c)) : undefined;
 
     entries.push({
       position: pos,
@@ -359,11 +436,13 @@ export function buildTimingTowerFromOpenF1(input: {
       tireAgeLaps: tireAge,
       isNewTire: (stint?.tyre_age_at_start ?? 0) === 0,
       pitStops: pitCounts.get(driverNumber) ?? Math.max(0, (stint?.stint_number ?? 1) - 1),
-      inPit: Boolean(lastLap?.is_pit_out_lap),
+      inPit: Boolean(lastTimedLap?.is_pit_out_lap),
       drsActive: interval.seconds !== null && interval.seconds > 0 && interval.seconds <= 1.0,
-      speedTrapKph: lastLap?.st_speed ?? null,
+      speedTrapKph: lastTimedLap?.st_speed ?? lastTimedLap?.i2_speed ?? null,
       lapNumber: driverLapNum,
-      retired: false,
+      retired: maxLapNumber > 10 && driverLapNum < maxLapNumber - 5,
+      headshotUrl: drv?.headshot_url ?? undefined,
+      miniSectors,
     });
   }
 
@@ -375,6 +454,8 @@ export function buildTimingTowerFromOpenF1(input: {
   return {
     timingTower: entries,
     currentLap: maxLapNumber,
+    maxAvailableLap,
+    cutoffTimestamp,
     fastestLapDriverCode: fastestDriver,
     fastestLapSeconds: overallBestLap,
   };
@@ -424,7 +505,13 @@ export function deriveTrackStatus(messages: RaceControlMessage[]): TrackFlagStat
     if (text.includes('SAFETY CAR DEPLOYED')) return 'SC';
     if (flag === 'DOUBLE YELLOW') return 'DOUBLE_YELLOW';
     if (flag === 'YELLOW') return 'YELLOW';
-    if (flag === 'GREEN' || flag === 'CLEAR' || text.includes('TRACK CLEAR') || text.includes('SAFETY CAR IN THIS LAP') || text.includes('VIRTUAL SAFETY CAR ENDING')) {
+    if (
+      flag === 'GREEN' ||
+      flag === 'CLEAR' ||
+      text.includes('TRACK CLEAR') ||
+      text.includes('SAFETY CAR IN THIS LAP') ||
+      text.includes('VIRTUAL SAFETY CAR ENDING')
+    ) {
       return 'GREEN';
     }
   }
@@ -512,6 +599,7 @@ export function normalizeTelemetryTrace(
     const ratio = span > 0 ? Math.max(0, Math.min(1, (targetDist - p0.dist) / span)) : 0;
 
     const lerp = (a: number, b: number) => a + (b - a) * ratio;
+    const rawDrs = ratio < 0.5 ? p0.sample.drs : p1.sample.drs;
 
     result.push({
       distanceM: Number(targetDist.toFixed(1)),
@@ -521,7 +609,7 @@ export function normalizeTelemetryTrace(
       brakePct: Number(lerp(p0.sample.brake, p1.sample.brake).toFixed(1)),
       gear: Math.round(lerp(p0.sample.n_gear, p1.sample.n_gear)),
       rpm: Math.round(lerp(p0.sample.rpm, p1.sample.rpm)),
-      drs: (ratio < 0.5 ? p0.sample.drs : p1.sample.drs) >= 10,
+      drs: typeof rawDrs === 'number' && rawDrs >= 10,
     });
   }
 
@@ -590,7 +678,6 @@ export function buildStintSummaries(
     stintsByDriver.set(s.driver_number, arr);
   }
 
-  // Median lap time across session to flag safety car outliers (>112% of median)
   const validDurations = laps
     .map((l) => l.lap_duration)
     .filter((d): d is number => d !== null && d > 0)
@@ -627,7 +714,9 @@ export function buildStintSummaries(
       tireAgeLaps: Math.max(0, tireAge),
       stintNumber,
       isPitOutLap: Boolean(lap.is_pit_out_lap),
-      isPitInLap: matchedStint ? lap.lap_number === matchedStint.lap_end && dStints.some((s) => s.stint_number === stintNumber + 1) : false,
+      isPitInLap: matchedStint
+        ? lap.lap_number === matchedStint.lap_end && dStints.some((s) => s.stint_number === stintNumber + 1)
+        : false,
       isSafetyCarLap: lap.lap_duration > scThreshold,
     };
 
@@ -670,6 +759,12 @@ export function buildStintSummaries(
   return { stints: summaries, allLaps };
 }
 
+function formatOpenF1DateParam(iso: string): string {
+  // OpenF1 filters reliably on ISO timestamps without milliseconds/Z suffix
+  const d = new Date(iso);
+  return d.toISOString().slice(0, 19);
+}
+
 // --- OpenF1 API Client ---
 
 export class OpenF1Adapter {
@@ -685,10 +780,10 @@ export class OpenF1Adapter {
     this.http =
       options?.http ??
       new RateLimitedHttpClient({
-        maxRequests: 3,
+        maxRequests: 4,
         windowMs: 1000,
         maxRetries: 2,
-        timeoutMs: 7000,
+        timeoutMs: 9000,
       });
     this.cache = options?.cache ?? new MemoryCacheStore();
     this.baseUrl = options?.baseUrl ?? OPENF1_BASE_URL;
@@ -703,41 +798,76 @@ export class OpenF1Adapter {
     return res.data.map(parseOpenF1Session);
   }
 
-  async getLatestLiveSnapshot(sessionKey?: number): Promise<LiveSessionSnapshot | null> {
-    const sessions = await this.getLatestSessions();
-    const targetSession = sessionKey
-      ? sessions.find((s) => s.sessionKey === sessionKey)
-      : [...sessions]
-          .filter((s) => Date.parse(s.dateStart) <= Date.now())
-          .sort((a, b) => b.dateStart.localeCompare(a.dateStart))[0];
+  async getSessionByKey(sessionKey: number): Promise<SessionInfo | null> {
+    const key = `openf1:session:${sessionKey}`;
+    const res = await withCache(this.cache, key, 'historical-season', () =>
+      this.http.getJson<OpenF1Session[]>(`${this.baseUrl}/sessions?session_key=${sessionKey}`)
+    );
+    const raw = res.data[0];
+    return raw ? parseOpenF1Session(raw) : null;
+  }
+
+  async getLatestLiveSnapshot(
+    sessionKey?: number,
+    targetLap?: number
+  ): Promise<LiveSessionSnapshot | null> {
+    let targetSession: SessionInfo | null = null;
+    if (sessionKey) {
+      targetSession = await this.getSessionByKey(sessionKey);
+    }
+    if (!targetSession) {
+      const sessions = await this.getLatestSessions();
+      const now = Date.now();
+      const started = sessions
+        .filter((s) => Date.parse(s.dateStart) <= now)
+        .sort((a, b) => b.dateStart.localeCompare(a.dateStart));
+      // Prefer the most recent started Race or Qualifying session
+      targetSession =
+        started.find((s) => s.sessionType === 'Race') ??
+        started[0] ??
+        null;
+    }
 
     if (!targetSession) return null;
 
     const sk = targetSession.sessionKey;
+    const now = Date.now();
+    const isCurrentlyLive =
+      now >= Date.parse(targetSession.dateStart) && now <= Date.parse(targetSession.dateEnd) + 3600_000;
+    const tier = isCurrentlyLive ? 'live-timing' : 'historical-season';
+
     const [drivers, positions, intervals, laps, stints, pits, rc, weather] = await Promise.all([
-      withCache(this.cache, `openf1:drivers:${sk}`, 'session-laps', () =>
+      withCache(this.cache, `openf1:drivers:${sk}`, tier, () =>
         this.http.getJson<OpenF1Driver[]>(`${this.baseUrl}/drivers?session_key=${sk}`)
       ),
-      withCache(this.cache, `openf1:pos:${sk}`, 'live-timing', () =>
+      withCache(this.cache, `openf1:pos:${sk}`, tier, () =>
         this.http.getJson<OpenF1Position[]>(`${this.baseUrl}/position?session_key=${sk}`)
       ),
-      withCache(this.cache, `openf1:iv:${sk}`, 'live-timing', () =>
-        this.http.getJson<OpenF1Interval[]>(`${this.baseUrl}/intervals?session_key=${sk}`)
+      withCache(this.cache, `openf1:iv:${sk}`, tier, () =>
+        this.http
+          .getJson<OpenF1Interval[]>(`${this.baseUrl}/intervals?session_key=${sk}`)
+          .catch(() => [] as OpenF1Interval[])
       ),
-      withCache(this.cache, `openf1:laps:${sk}`, 'session-laps', () =>
+      withCache(this.cache, `openf1:laps:${sk}`, tier, () =>
         this.http.getJson<OpenF1Lap[]>(`${this.baseUrl}/laps?session_key=${sk}`)
       ),
-      withCache(this.cache, `openf1:stints:${sk}`, 'session-laps', () =>
+      withCache(this.cache, `openf1:stints:${sk}`, tier, () =>
         this.http.getJson<OpenF1Stint[]>(`${this.baseUrl}/stints?session_key=${sk}`)
       ),
-      withCache(this.cache, `openf1:pit:${sk}`, 'session-laps', () =>
-        this.http.getJson<OpenF1Pit[]>(`${this.baseUrl}/pit?session_key=${sk}`)
+      withCache(this.cache, `openf1:pit:${sk}`, tier, () =>
+        this.http
+          .getJson<OpenF1Pit[]>(`${this.baseUrl}/pit?session_key=${sk}`)
+          .catch(() => [] as OpenF1Pit[])
       ),
-      withCache(this.cache, `openf1:rc:${sk}`, 'live-timing', () =>
-        this.http.getJson<OpenF1RaceControl[]>(`${this.baseUrl}/race_control?session_key=${sk}`)
+      withCache(this.cache, `openf1:rc:${sk}`, tier, () =>
+        this.http
+          .getJson<OpenF1RaceControl[]>(`${this.baseUrl}/race_control?session_key=${sk}`)
+          .catch(() => [] as OpenF1RaceControl[])
       ),
-      withCache(this.cache, `openf1:weather:${sk}`, 'live-weather', () =>
-        this.http.getJson<OpenF1Weather[]>(`${this.baseUrl}/weather?session_key=${sk}`)
+      withCache(this.cache, `openf1:weather:${sk}`, isCurrentlyLive ? 'live-weather' : 'historical-season', () =>
+        this.http
+          .getJson<OpenF1Weather[]>(`${this.baseUrl}/weather?session_key=${sk}`)
+          .catch(() => [] as OpenF1Weather[])
       ),
     ]);
 
@@ -748,53 +878,107 @@ export class OpenF1Adapter {
       laps: laps.data,
       stints: stints.data,
       pits: pits.data,
+      targetLap,
     });
 
-    const raceControl = parseRaceControlMessages(rc.data);
-    const latestWeather = weather.data[weather.data.length - 1];
-    const now = Date.now();
-    const isCurrentlyLive =
-      now >= Date.parse(targetSession.dateStart) && now <= Date.parse(targetSession.dateEnd) + 3600_000;
+    const filteredRc = tower.cutoffTimestamp
+      ? rc.data.filter((m) => m.date <= tower.cutoffTimestamp!)
+      : rc.data;
+    const raceControl = parseRaceControlMessages(filteredRc);
+
+    const filteredWeather = tower.cutoffTimestamp
+      ? weather.data.filter((w) => w.date <= tower.cutoffTimestamp!)
+      : weather.data;
+    const latestWeather = filteredWeather[filteredWeather.length - 1] ?? weather.data[weather.data.length - 1];
+
+    const totalLaps = Math.max(
+      tower.maxAvailableLap,
+      targetSession.totalLaps ?? tower.currentLap,
+      1
+    );
 
     return {
       mode: isCurrentlyLive ? 'live' : 'cached',
       fetchedAt: new Date().toISOString(),
       session: targetSession,
       currentLap: tower.currentLap,
-      totalLaps: targetSession.totalLaps ?? Math.max(tower.currentLap, 52),
+      totalLaps,
       trackStatus: deriveTrackStatus(raceControl),
       fastestLapDriverCode: tower.fastestLapDriverCode,
       fastestLapSeconds: tower.fastestLapSeconds,
       timingTower: tower.timingTower,
-      raceControl: raceControl.slice(0, 40),
+      raceControl: raceControl.slice(0, 50),
       weather: parseWeatherSnapshot(latestWeather),
     };
   }
 
   async getTelemetryComparison(params: {
-    sessionKey: number;
-    driver1: number;
-    driver2: number;
+    sessionKey?: number;
+    driver1?: number;
+    driver2?: number;
     lap1?: number;
     lap2?: number;
     circuitLengthM?: number;
   }): Promise<TelemetryComparisonResponse | null> {
-    const sk = params.sessionKey;
-    const circuitLengthM = params.circuitLengthM ?? 5412;
+    let targetSession: SessionInfo | null = null;
+    if (params.sessionKey) {
+      targetSession = await this.getSessionByKey(params.sessionKey);
+    }
+    if (!targetSession) {
+      const sessions = await this.getLatestSessions();
+      const now = Date.now();
+      targetSession =
+        sessions
+          .filter((s) => Date.parse(s.dateStart) <= now && s.sessionType === 'Race')
+          .sort((a, b) => b.dateStart.localeCompare(a.dateStart))[0] ?? null;
+    }
+    if (!targetSession) return null;
 
-    const [driversRes, lapsRes, stintsRes] = await Promise.all([
-      withCache(this.cache, `openf1:drivers:${sk}`, 'session-laps', () =>
+    const sk = targetSession.sessionKey;
+    const circuit = getCircuitMetadata(targetSession.circuitId);
+    const circuitLengthM = params.circuitLengthM ?? Math.round(circuit.lengthKm * 1000);
+
+    const [driversRes, lapsRes, stintsRes, posRes] = await Promise.all([
+      withCache(this.cache, `openf1:drivers:${sk}`, 'historical-season', () =>
         this.http.getJson<OpenF1Driver[]>(`${this.baseUrl}/drivers?session_key=${sk}`)
       ),
-      withCache(this.cache, `openf1:laps:${sk}`, 'session-laps', () =>
+      withCache(this.cache, `openf1:laps:${sk}`, 'historical-season', () =>
         this.http.getJson<OpenF1Lap[]>(`${this.baseUrl}/laps?session_key=${sk}`)
       ),
-      withCache(this.cache, `openf1:stints:${sk}`, 'session-laps', () =>
+      withCache(this.cache, `openf1:stints:${sk}`, 'historical-season', () =>
         this.http.getJson<OpenF1Stint[]>(`${this.baseUrl}/stints?session_key=${sk}`)
+      ),
+      withCache(this.cache, `openf1:pos:${sk}`, 'historical-season', () =>
+        this.http
+          .getJson<OpenF1Position[]>(`${this.baseUrl}/position?session_key=${sk}`)
+          .catch(() => [] as OpenF1Position[])
       ),
     ]);
 
     const driverMap = new Map(driversRes.data.map((d) => [d.driver_number, d]));
+
+    // Determine finishing order so default driver selection picks P1 vs P2
+    const latestPos = new Map<number, OpenF1Position>();
+    for (const p of posRes.data) {
+      const prev = latestPos.get(p.driver_number);
+      if (!prev || p.date >= prev.date) latestPos.set(p.driver_number, p);
+    }
+    const orderedDrivers = [...driversRes.data].sort(
+      (a, b) =>
+        (latestPos.get(a.driver_number)?.position ?? 99) -
+        (latestPos.get(b.driver_number)?.position ?? 99)
+    );
+
+    const validDriver1 =
+      params.driver1 && driverMap.has(params.driver1)
+        ? params.driver1
+        : orderedDrivers[0]?.driver_number;
+    const validDriver2 =
+      params.driver2 && driverMap.has(params.driver2) && params.driver2 !== validDriver1
+        ? params.driver2
+        : orderedDrivers.find((d) => d.driver_number !== validDriver1)?.driver_number;
+
+    if (!validDriver1 || !validDriver2) return null;
 
     const findBestOrTargetLap = (driverNumber: number, requestedLap?: number): OpenF1Lap | undefined => {
       const dLaps = lapsRes.data.filter(
@@ -807,19 +991,20 @@ export class OpenF1Adapter {
       return dLaps.sort((a, b) => (a.lap_duration ?? 999) - (b.lap_duration ?? 999))[0];
     };
 
-    const lapObjA = findBestOrTargetLap(params.driver1, params.lap1);
-    const lapObjB = findBestOrTargetLap(params.driver2, params.lap2);
+    const lapObjA = findBestOrTargetLap(validDriver1, params.lap1);
+    const lapObjB = findBestOrTargetLap(validDriver2, params.lap2);
     if (!lapObjA?.date_start || !lapObjB?.date_start || !lapObjA.lap_duration || !lapObjB.lap_duration) {
       return null;
     }
 
     const fetchCarDataForLap = async (lap: OpenF1Lap): Promise<OpenF1CarData[]> => {
-      const startIso = lap.date_start!;
-      const endIso = new Date(Date.parse(startIso) + (lap.lap_duration! + 1.5) * 1000).toISOString();
+      const startParam = formatOpenF1DateParam(lap.date_start!);
+      const endMs = Date.parse(lap.date_start!) + (lap.lap_duration! + 2.0) * 1000;
+      const endParam = formatOpenF1DateParam(new Date(endMs).toISOString());
       const cacheKey = `openf1:car:${sk}:${lap.driver_number}:${lap.lap_number}`;
       const res = await withCache(this.cache, cacheKey, 'telemetry-lap', () =>
         this.http.getJson<OpenF1CarData[]>(
-          `${this.baseUrl}/car_data?session_key=${sk}&driver_number=${lap.driver_number}&date>=${encodeURIComponent(startIso)}&date<=${encodeURIComponent(endIso)}`
+          `${this.baseUrl}/car_data?session_key=${sk}&driver_number=${lap.driver_number}&date>=${startParam}&date<=${endParam}`
         )
       );
       return res.data;
@@ -865,7 +1050,7 @@ export class OpenF1Adapter {
     const driverA = buildDriverTrace(lapObjA, pointsA);
     const driverB = buildDriverTrace(lapObjB, pointsB);
 
-    const availableDrivers = driversRes.data.map((d) => {
+    const availableDrivers = orderedDrivers.map((d) => {
       const dLaps = lapsRes.data
         .filter((l) => l.driver_number === d.driver_number && l.lap_duration && l.lap_duration > 0)
         .sort((a, b) => a.lap_number - b.lap_number);
@@ -883,9 +1068,9 @@ export class OpenF1Adapter {
     return {
       mode: 'cached',
       sessionKey: sk,
-      sessionName: `Session #${sk}`,
-      circuitId: 'generic',
-      circuitName: `Session #${sk}`,
+      sessionName: `${targetSession.year} ${targetSession.countryName} GP — ${targetSession.sessionName}`,
+      circuitId: circuit.circuitId,
+      circuitName: circuit.name,
       circuitLengthM,
       driverA,
       driverB,
@@ -895,14 +1080,15 @@ export class OpenF1Adapter {
   }
 
   async getStintAnalysis(sessionKey: number): Promise<StintAnalysisResponse | null> {
-    const [driversRes, lapsRes, stintsRes] = await Promise.all([
-      withCache(this.cache, `openf1:drivers:${sessionKey}`, 'session-laps', () =>
+    const [session, driversRes, lapsRes, stintsRes] = await Promise.all([
+      this.getSessionByKey(sessionKey),
+      withCache(this.cache, `openf1:drivers:${sessionKey}`, 'historical-season', () =>
         this.http.getJson<OpenF1Driver[]>(`${this.baseUrl}/drivers?session_key=${sessionKey}`)
       ),
-      withCache(this.cache, `openf1:laps:${sessionKey}`, 'session-laps', () =>
+      withCache(this.cache, `openf1:laps:${sessionKey}`, 'historical-season', () =>
         this.http.getJson<OpenF1Lap[]>(`${this.baseUrl}/laps?session_key=${sessionKey}`)
       ),
-      withCache(this.cache, `openf1:stints:${sessionKey}`, 'session-laps', () =>
+      withCache(this.cache, `openf1:stints:${sessionKey}`, 'historical-season', () =>
         this.http.getJson<OpenF1Stint[]>(`${this.baseUrl}/stints?session_key=${sessionKey}`)
       ),
     ]);
@@ -917,7 +1103,9 @@ export class OpenF1Adapter {
     return {
       mode: 'cached',
       sessionKey,
-      sessionName: `Session #${sessionKey}`,
+      sessionName: session
+        ? `${session.year} ${session.countryName} GP — ${session.sessionName}`
+        : `Session #${sessionKey}`,
       stints,
       allLaps,
     };

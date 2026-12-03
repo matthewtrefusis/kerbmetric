@@ -142,6 +142,7 @@ const COUNTRY_CODES: Record<string, string> = {
   Mexico: 'MEX',
   Brazil: 'BRA',
   Qatar: 'QAT',
+  Malaysia: 'MAS',
   UAE: 'UAE',
   'United Arab Emirates': 'UAE',
 };
@@ -417,19 +418,101 @@ export class JolpicaAdapter {
   async getCalendar(season: number): Promise<CalendarResponse> {
     const isHistorical = season < new Date().getUTCFullYear();
     const tier = isHistorical ? 'historical-season' : 'schedule';
-    const res = await withCache(this.cache, `jolpica:schedule:${season}`, tier, () =>
-      this.http.getJson<MRDataResponse<{ RaceTable: { Races: JolpicaRaceRaw[] } }>>(
-        `${this.baseUrl}/${season}.json?limit=30`
-      )
-    );
-    return parseJolpicaSchedule(res.data.MRData.RaceTable.Races, season);
+
+    const [schedRes, winnersRes] = await Promise.all([
+      withCache(this.cache, `jolpica:schedule:${season}`, tier, () =>
+        this.http.getJson<MRDataResponse<{ RaceTable: { Races: JolpicaRaceRaw[] } }>>(
+          `${this.baseUrl}/${season}.json?limit=30`
+        )
+      ),
+      withCache(this.cache, `jolpica:winners:${season}`, tier, () =>
+        this.http
+          .getJson<MRDataResponse<{ RaceTable: { Races: JolpicaRaceRaw[] } }>>(
+            `${this.baseUrl}/${season}/results/1.json?limit=30`
+          )
+          .catch(() => ({ MRData: { RaceTable: { Races: [] as JolpicaRaceRaw[] } } }))
+      ),
+    ]);
+
+    const winnersByRound = new Map<string, JolpicaRaceRaw['Results']>();
+    for (const r of winnersRes.data.MRData.RaceTable.Races) {
+      if (r.Results && r.Results.length > 0) {
+        winnersByRound.set(r.round, r.Results);
+      }
+    }
+
+    const enrichedRaces = schedRes.data.MRData.RaceTable.Races.map((r) => ({
+      ...r,
+      Results: r.Results ?? winnersByRound.get(r.round),
+    }));
+
+    return parseJolpicaSchedule(enrichedRaces, season);
+  }
+
+  /**
+   * Fetches all race results for a season across Jolpica's 100-row page cap
+   * and merges split races by round number so every completed round is included.
+   */
+  async fetchAllSeasonResults(season: number): Promise<JolpicaRaceRaw[]> {
+    const isHistorical = season < new Date().getUTCFullYear();
+    const tier = isHistorical ? 'historical-season' : 'schedule';
+
+    const cached = await withCache(this.cache, `jolpica:all-results:${season}`, tier, async () => {
+      type ResultsPage = MRDataResponse<{
+        total: string;
+        limit: string;
+        offset: string;
+        RaceTable: { Races: JolpicaRaceRaw[] };
+      }>;
+
+      const first = await this.http.getJson<ResultsPage>(
+        `${this.baseUrl}/${season}/results.json?limit=100&offset=0`
+      );
+      const total = Number(first.MRData.total ?? 0);
+      const allRaces: JolpicaRaceRaw[] = [...first.MRData.RaceTable.Races];
+
+      const offsets: number[] = [];
+      for (let off = 100; off < total; off += 100) {
+        offsets.push(off);
+      }
+
+      // Fetch remaining pages sequentially/paired through RateLimitedHttpClient
+      for (const off of offsets) {
+        try {
+          const page = await this.http.getJson<ResultsPage>(
+            `${this.baseUrl}/${season}/results.json?limit=100&offset=${off}`
+          );
+          allRaces.push(...page.MRData.RaceTable.Races);
+        } catch {
+          break;
+        }
+      }
+
+      // Merge races split across page boundaries by round number
+      const mergedByRound = new Map<number, JolpicaRaceRaw>();
+      for (const race of allRaces) {
+        const roundNum = Number(race.round);
+        const existing = mergedByRound.get(roundNum);
+        if (!existing) {
+          mergedByRound.set(roundNum, { ...race, Results: [...(race.Results ?? [])] });
+        } else {
+          existing.Results = [...(existing.Results ?? []), ...(race.Results ?? [])];
+        }
+      }
+
+      return [...mergedByRound.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, race]) => race);
+    });
+
+    return cached.data;
   }
 
   async getStandings(season: number): Promise<StandingsResponse> {
     const isHistorical = season < new Date().getUTCFullYear();
     const tier = isHistorical ? 'historical-season' : 'schedule';
 
-    const [driverRes, constructorRes, scheduleRes, resultsRes] = await Promise.all([
+    const [driverRes, constructorRes, scheduleRes, allRaces] = await Promise.all([
       withCache(this.cache, `jolpica:wdc:${season}`, tier, () =>
         this.http.getJson<
           MRDataResponse<{
@@ -452,11 +535,7 @@ export class JolpicaAdapter {
         >(`${this.baseUrl}/${season}/constructorStandings.json`)
       ),
       this.getCalendar(season),
-      withCache(this.cache, `jolpica:results:${season}`, tier, () =>
-        this.http.getJson<MRDataResponse<{ RaceTable: { Races: JolpicaRaceRaw[] } }>>(
-          `${this.baseUrl}/${season}/results.json?limit=500`
-        )
-      ),
+      this.fetchAllSeasonResults(season),
     ]);
 
     const driverList = driverRes.data.MRData.StandingsTable.StandingsLists[0];
@@ -468,7 +547,7 @@ export class JolpicaAdapter {
     );
 
     const { progression, podiumsByDriver, dnfsByDriver, avgFinishByDriver, headToHead } =
-      buildChampionshipProgression(resultsRes.data.MRData.RaceTable.Races);
+      buildChampionshipProgression(allRaces);
 
     for (const d of drivers) {
       d.podiums = podiumsByDriver.get(d.code) ?? d.podiums;

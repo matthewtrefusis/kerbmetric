@@ -297,3 +297,90 @@ describe('CacheStore, RateLimitedHttpClient & Export helpers', () => {
     expect(lines.length).toBe(cmp.driverA.points.length + 1);
   });
 });
+
+describe('26-Circuit Catalog & OpenF1 real-session enhancements', () => {
+  it('resolves all 2026 calendar circuits and OpenF1 aliases without generic fallbacks', async () => {
+    const { CIRCUITS_CATALOG, getCircuitMetadata, resolveCircuitId } = await import('../src/index.js');
+    const calendar2026Ids = [
+      'albert_park', 'shanghai', 'suzuka', 'miami', 'villeneuve', 'monaco',
+      'catalunya', 'red_bull_ring', 'silverstone', 'spa', 'hungaroring', 'zandvoort',
+      'monza', 'madring', 'baku', 'sepang', 'marina_bay', 'americas',
+      'rodriguez', 'interlagos', 'vegas', 'losail', 'yas_marina',
+    ];
+    for (const id of calendar2026Ids) {
+      expect(CIRCUITS_CATALOG[id]).toBeDefined();
+      expect(getCircuitMetadata(id).keyCorners?.length).toBeGreaterThan(0);
+    }
+    expect(resolveCircuitId('Yas Marina Circuit')).toBe('yas_marina');
+    expect(resolveCircuitId('Lusail')).toBe('losail');
+    expect(resolveCircuitId('Mexico City')).toBe('rodriguez');
+    expect(resolveCircuitId('Madrid')).toBe('madring');
+  });
+
+  it('skips null cooldown laps and supports targetLap scrubbing on real OpenF1 streams', () => {
+    const res = buildTimingTowerFromOpenF1({
+      drivers: [
+        { driver_number: 12, name_acronym: 'ANT', full_name: 'Kimi Antonelli', team_name: 'Mercedes', team_colour: '27F4D2' },
+      ],
+      positions: [
+        { driver_number: 12, position: 1, date: '2026-11-29T16:05:00Z' },
+        { driver_number: 12, position: 1, date: '2026-11-29T17:25:00Z' },
+      ],
+      intervals: [],
+      laps: [
+        {
+          driver_number: 12,
+          lap_number: 1,
+          date_start: '2026-11-29T16:00:00Z',
+          lap_duration: 85.4,
+          duration_sector_1: 28.1,
+          duration_sector_2: 31.2,
+          duration_sector_3: 26.1,
+          segments_sector_1: [2049, 2051],
+        },
+        {
+          driver_number: 12,
+          lap_number: 2,
+          date_start: '2026-11-29T16:01:26Z',
+          lap_duration: 84.9,
+          duration_sector_1: 27.9,
+          duration_sector_2: 31.0,
+          duration_sector_3: 26.0,
+          segments_sector_1: [2051, 2048],
+        },
+        // Cooldown lap with null timings
+        {
+          driver_number: 12,
+          lap_number: 3,
+          date_start: '2026-11-29T16:02:51Z',
+          lap_duration: null,
+          duration_sector_1: null,
+          duration_sector_2: null,
+          duration_sector_3: null,
+        },
+      ],
+      stints: [{ driver_number: 12, stint_number: 1, lap_start: 1, lap_end: 3, compound: 'MEDIUM', tyre_age_at_start: 0 }],
+      pits: [],
+    });
+
+    expect(res.timingTower[0]?.lastLapSeconds).toBe(84.9);
+    expect(res.timingTower[0]?.miniSectors).toEqual(['purple', 'yellow']);
+
+    const scrubbed = buildTimingTowerFromOpenF1({
+      drivers: [
+        { driver_number: 12, name_acronym: 'ANT', full_name: 'Kimi Antonelli', team_name: 'Mercedes', team_colour: '27F4D2' },
+      ],
+      positions: [{ driver_number: 12, position: 1, date: '2026-11-29T16:00:30Z' }],
+      intervals: [],
+      laps: [
+        { driver_number: 12, lap_number: 1, date_start: '2026-11-29T16:00:00Z', lap_duration: 85.4, duration_sector_1: 28.1, duration_sector_2: 31.2, duration_sector_3: 26.1 },
+        { driver_number: 12, lap_number: 2, date_start: '2026-11-29T16:01:26Z', lap_duration: 84.9, duration_sector_1: 27.9, duration_sector_2: 31.0, duration_sector_3: 26.0 },
+      ],
+      stints: [{ driver_number: 12, stint_number: 1, lap_start: 1, lap_end: 2, compound: 'MEDIUM', tyre_age_at_start: 0 }],
+      pits: [],
+      targetLap: 1,
+    });
+    expect(scrubbed.currentLap).toBe(1);
+    expect(scrubbed.timingTower[0]?.lastLapSeconds).toBe(85.4);
+  });
+});
