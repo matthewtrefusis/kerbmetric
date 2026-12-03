@@ -17,11 +17,17 @@ export class CloudflareMultiTierCache implements CacheStore {
   private readonly l1: MemoryCacheStore;
   private readonly kv?: KVNamespace;
   private readonly db?: D1Database;
+  private readonly waitUntil?: (promise: Promise<unknown>) => void;
 
-  constructor(env: WorkerEnv, l1 = new MemoryCacheStore(250)) {
+  constructor(
+    env: WorkerEnv,
+    l1 = new MemoryCacheStore(250),
+    waitUntil?: (promise: Promise<unknown>) => void
+  ) {
     this.l1 = l1;
     this.kv = env.F1_CACHE;
     this.db = env.F1_DB;
+    this.waitUntil = waitUntil;
   }
 
   async get<T>(key: string): Promise<CacheEntry<T> | null> {
@@ -36,6 +42,14 @@ export class CloudflareMultiTierCache implements CacheStore {
       try {
         const raw = await this.kv.get<CacheEntry<T>>(key, 'json');
         if (raw) {
+          // Backfill hot isolate L1 memory so subsequent requests skip KV deserialization
+          const remainingSec = Math.max(1, Math.floor((raw.expiresAtMs - Date.now()) / 1000));
+          await this.l1.set(key, raw.value, {
+            tier: raw.tier,
+            ttlSeconds: remainingSec,
+            staleWhileRevalidateSeconds: 0,
+            persistLongTerm: false,
+          });
           return raw;
         }
       } catch {
@@ -64,10 +78,19 @@ export class CloudflareMultiTierCache implements CacheStore {
             expiresAtMs: row.expires_at_ms,
             tier: row.tier,
           };
+          const remainingSec = Math.max(1, Math.floor((entry.expiresAtMs - Date.now()) / 1000));
+          await this.l1.set(key, entry.value, {
+            tier: entry.tier,
+            ttlSeconds: remainingSec,
+            staleWhileRevalidateSeconds: 0,
+            persistLongTerm: false,
+          });
           // Backfill L2 KV for fast subsequent reads
           if (this.kv && Date.now() < entry.expiresAtMs) {
-            const remainingSec = Math.max(60, Math.floor((entry.expiresAtMs - Date.now()) / 1000));
-            this.kv.put(key, JSON.stringify(entry), { expirationTtl: remainingSec }).catch(() => {});
+            const putPromise = this.kv
+              .put(key, JSON.stringify(entry), { expirationTtl: Math.max(60, remainingSec) })
+              .catch(() => {});
+            if (this.waitUntil) this.waitUntil(putPromise);
           }
           return entry;
         }
@@ -93,20 +116,33 @@ export class CloudflareMultiTierCache implements CacheStore {
     // KV requires minimum expirationTtl of 60 seconds; we store exact expiresAtMs inside the JSON envelope
     // so short 6-15s live TTLs are enforced accurately while still retaining SWR payload in KV.
     const kvTtl = Math.max(60, policy.ttlSeconds + policy.staleWhileRevalidateSeconds);
-    if (this.kv) {
-      await this.kv.put(key, JSON.stringify(entry), { expirationTtl: kvTtl }).catch(() => {});
-    }
+    const persistWork = async () => {
+      const tasks: Array<Promise<unknown>> = [];
+      if (this.kv) {
+        tasks.push(this.kv.put(key, JSON.stringify(entry), { expirationTtl: kvTtl }).catch(() => {}));
+      }
+      if (this.db && policy.persistLongTerm) {
+        tasks.push(
+          this.db
+            .prepare(
+              `INSERT OR REPLACE INTO f1_cache_entries
+                 (cache_key, tier, payload_json, stored_at_ms, expires_at_ms)
+               VALUES (?, ?, ?, ?, ?)`
+            )
+            .bind(key, policy.tier, JSON.stringify(value), now, entry.expiresAtMs)
+            .run()
+            .catch(() => {})
+        );
+      }
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
+      }
+    };
 
-    if (this.db && policy.persistLongTerm) {
-      await this.db
-        .prepare(
-          `INSERT OR REPLACE INTO f1_cache_entries
-             (cache_key, tier, payload_json, stored_at_ms, expires_at_ms)
-           VALUES (?, ?, ?, ?, ?)`
-        )
-        .bind(key, policy.tier, JSON.stringify(value), now, entry.expiresAtMs)
-        .run()
-        .catch(() => {});
+    if (this.waitUntil) {
+      this.waitUntil(persistWork());
+    } else {
+      await persistWork();
     }
   }
 

@@ -51,10 +51,15 @@ export class WorkerHttpTransport implements TransportAdapter {
   readonly platform = 'web' as const;
   private readonly apiBase: string;
   private readonly fetchFn: typeof fetch;
+  private readonly allowDirectBrowserFallback: boolean;
+  private readonly directCache = new MemoryCacheStore(200);
+  private readonly directJolpica: JolpicaAdapter;
 
   constructor(apiBase = '', fetchFn?: typeof fetch) {
     this.apiBase = apiBase.replace(/\/$/, '');
     this.fetchFn = fetchFn ?? ((input, init) => fetch(input, init));
+    this.allowDirectBrowserFallback = !fetchFn && typeof window !== 'undefined';
+    this.directJolpica = new JolpicaAdapter({ cache: this.directCache });
   }
 
   private async getJson<T>(path: string): Promise<T> {
@@ -136,19 +141,55 @@ export class WorkerHttpTransport implements TransportAdapter {
   }
 
   async getStandings(season: number): Promise<StandingsResponse> {
+    let workerResult: StandingsResponse | null = null;
     try {
-      return await this.getJson<StandingsResponse>(`/api/standings/${season}`);
+      workerResult = await this.getJson<StandingsResponse>(`/api/standings/${season}`);
+      if (workerResult.mode !== 'replay' && workerResult.drivers.length > 0) {
+        return workerResult;
+      }
     } catch {
-      return buildReplayStandings(season);
+      // Fall through to direct browser Jolpica fetch
     }
+
+    // If the Cloudflare Edge IP was rate-limited by api.jolpi.ca, fetch directly from
+    // the user's browser (api.jolpi.ca serves Access-Control-Allow-Origin: *).
+    if (this.allowDirectBrowserFallback) {
+      try {
+        const direct = await this.directJolpica.getStandings(season);
+        if (direct.drivers.length > 0) {
+          return direct;
+        }
+      } catch {
+        // Offline / upstream down -> degrade to replay
+      }
+    }
+
+    return workerResult ?? buildReplayStandings(season);
   }
 
   async getCalendar(season: number): Promise<CalendarResponse> {
+    let workerResult: CalendarResponse | null = null;
     try {
-      return await this.getJson<CalendarResponse>(`/api/calendar/${season}`);
+      workerResult = await this.getJson<CalendarResponse>(`/api/calendar/${season}`);
+      if (workerResult.mode !== 'replay' && workerResult.races.length > 0) {
+        return workerResult;
+      }
     } catch {
-      return buildReplayCalendar(season);
+      // Fall through to direct browser Jolpica fetch
     }
+
+    if (this.allowDirectBrowserFallback) {
+      try {
+        const direct = await this.directJolpica.getCalendar(season);
+        if (direct.races.length > 0) {
+          return direct;
+        }
+      } catch {
+        // Offline / upstream down -> degrade to replay
+      }
+    }
+
+    return workerResult ?? buildReplayCalendar(season);
   }
 
   async getCircuit(circuitId: string): Promise<CircuitMetadata> {

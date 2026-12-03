@@ -31,21 +31,33 @@ export function createWorkerApp() {
     timeoutMs: 10000,
   });
   const jolpicaHttp = new RateLimitedHttpClient({
-    maxRequests: 3,
-    windowMs: 1000,
+    maxRequests: 2,
+    windowMs: 1100,
     maxRetries: 2,
-    timeoutMs: 10000,
+    timeoutMs: 9000,
   });
 
   app.use('/api/*', cors());
 
-  const makeAdapters = (env: WorkerEnv) => {
-    const cache = new CloudflareMultiTierCache(env, isolateL1Cache);
+  const makeAdapters = (env: WorkerEnv, waitUntil?: (p: Promise<unknown>) => void) => {
+    const cache = new CloudflareMultiTierCache(env, isolateL1Cache, waitUntil);
     return {
       cache,
       openf1: new OpenF1Adapter({ cache, http: openf1Http }),
       jolpica: new JolpicaAdapter({ cache, http: jolpicaHttp }),
     };
+  };
+
+  const getWaitUntil = (c: { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } }) => {
+    try {
+      const ctx = c.executionCtx;
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        return (p: Promise<unknown>) => ctx.waitUntil!(p);
+      }
+    } catch {
+      // Hono throws when accessing executionCtx in unit tests without CF runtime
+    }
+    return undefined;
   };
 
   app.get('/api/health', (c) => {
@@ -67,7 +79,7 @@ export function createWorkerApp() {
     const year = yearParam ? Number(yearParam) : new Date().getUTCFullYear();
     if (c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { openf1 } = makeAdapters(c.env ?? {});
+        const { openf1 } = makeAdapters(c.env ?? {}, getWaitUntil(c));
         const liveSessions = await openf1.getLatestSessions(year);
         const now = Date.now();
         // Keep started Race, Qualifying, and Sprint sessions (most recent first)
@@ -105,14 +117,32 @@ export function createWorkerApp() {
 
     if (c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { openf1 } = makeAdapters(c.env ?? {});
+        const { cache, openf1 } = makeAdapters(c.env ?? {}, getWaitUntil(c));
+        const snapCacheKey = sessionKey
+          ? `openf1:snapshot:v1:${sessionKey}:${replayLap ?? 'final'}`
+          : null;
+        if (snapCacheKey) {
+          const cachedSnap = await cache.get<ReturnType<typeof buildReplayLiveSnapshot>>(snapCacheKey);
+          if (cachedSnap && Date.now() < cachedSnap.expiresAtMs && cachedSnap.value.timingTower.length > 0) {
+            c.header('Cache-Control', 'public, max-age=300');
+            return c.json(cachedSnap.value);
+          }
+        }
         const snap = await openf1.getLatestLiveSnapshot(sessionKey, replayLap);
         if (snap && snap.timingTower.length > 0) {
+          if (snapCacheKey && snap.mode !== 'live' && snap.weather.available !== false) {
+            await cache.set(snapCacheKey, snap, {
+              tier: 'historical-season',
+              ttlSeconds: 86400,
+              staleWhileRevalidateSeconds: 86400 * 7,
+              persistLongTerm: false,
+            });
+          }
           c.header('Cache-Control', snap.mode === 'live' ? 'public, max-age=6' : 'public, max-age=300');
           return c.json(snap);
         }
-      } catch {
-        // Graceful degradation to replay Grand Prix
+      } catch (err) {
+        c.header('X-Apex-Fallback-Reason', err instanceof Error ? err.message.slice(0, 120) : 'upstream-error');
       }
     }
 
@@ -162,7 +192,7 @@ export function createWorkerApp() {
 
     if (!isSyntheticReplay && c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { openf1 } = makeAdapters(c.env ?? {});
+        const { openf1 } = makeAdapters(c.env ?? {}, getWaitUntil(c));
         const cmp = await openf1.getTelemetryComparison({ sessionKey, driver1, driver2, lap1, lap2 });
         if (cmp) {
           c.header('Cache-Control', 'public, max-age=3600');
@@ -191,7 +221,7 @@ export function createWorkerApp() {
 
     if (!isSyntheticReplay && c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { openf1 } = makeAdapters(c.env ?? {});
+        const { openf1 } = makeAdapters(c.env ?? {}, getWaitUntil(c));
         let targetKey = rawSk > 0 ? rawSk : undefined;
         if (!targetKey) {
           const sessions = await openf1.getLatestSessions();
@@ -221,14 +251,14 @@ export function createWorkerApp() {
 
     if (c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { jolpica } = makeAdapters(c.env ?? {});
+        const { jolpica } = makeAdapters(c.env ?? {}, getWaitUntil(c));
         const standings = await jolpica.getStandings(season);
         if (standings.drivers.length > 0) {
           c.header('Cache-Control', isHistorical ? 'public, max-age=86400' : 'public, max-age=600');
           return c.json(standings);
         }
-      } catch {
-        // Fallback to local season dataset
+      } catch (err) {
+        c.header('X-Apex-Fallback-Reason', err instanceof Error ? err.message.slice(0, 120) : 'jolpica-error');
       }
     }
 
@@ -240,14 +270,14 @@ export function createWorkerApp() {
 
     if (c.env?.DISABLE_UPSTREAM !== 'true') {
       try {
-        const { jolpica } = makeAdapters(c.env ?? {});
+        const { jolpica } = makeAdapters(c.env ?? {}, getWaitUntil(c));
         const cal = await jolpica.getCalendar(season);
         if (cal.races.length > 0) {
           c.header('Cache-Control', 'public, max-age=3600');
           return c.json(cal);
         }
-      } catch {
-        // Fallback to local 2026 schedule
+      } catch (err) {
+        c.header('X-Apex-Fallback-Reason', err instanceof Error ? err.message.slice(0, 120) : 'jolpica-error');
       }
     }
 

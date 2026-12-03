@@ -686,5 +686,89 @@ describe('Track Weather Accuracy & Cache-Poisoning Protection', () => {
     expect(b.data).toEqual([1, 2, 3]);
     expect(c.data).toEqual([1, 2, 3]);
   });
+
+  it('returns real Jolpica WDC standings even if auxiliary results/schedule endpoints return 429', async () => {
+    const { JolpicaAdapter, RateLimitedHttpClient } = await import('../src/index.js');
+    const cache = new MemoryCacheStore();
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('/1994/driverStandings.json')) {
+        return new Response(
+          JSON.stringify({
+            MRData: {
+              StandingsTable: {
+                StandingsLists: [
+                  {
+                    round: '16',
+                    DriverStandings: [
+                      {
+                        position: '1',
+                        points: '92',
+                        wins: '8',
+                        Driver: {
+                          driverId: 'michael_schumacher',
+                          code: 'MSC',
+                          givenName: 'Michael',
+                          familyName: 'Schumacher',
+                          nationality: 'German',
+                        },
+                        Constructors: [{ constructorId: 'benetton', name: 'Benetton' }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/1994/constructorStandings.json')) {
+        return new Response(
+          JSON.stringify({
+            MRData: {
+              StandingsTable: {
+                StandingsLists: [
+                  {
+                    round: '16',
+                    ConstructorStandings: [
+                      {
+                        position: '1',
+                        points: '118',
+                        wins: '7',
+                        Constructor: { constructorId: 'williams', name: 'Williams', nationality: 'British' },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      // Simulate Jolpica 429 on schedule and full results pagination
+      return new Response('Too Many Requests', { status: 429 });
+    };
+
+    const http = new RateLimitedHttpClient({
+      maxRequests: 20,
+      windowMs: 1000,
+      maxRetries: 0,
+      fetchFn: mockFetch,
+    });
+    const jolpica = new JolpicaAdapter({ cache, http });
+
+    const standings = await jolpica.getStandings(1994);
+    expect(standings.mode).toBe('cached');
+    expect(standings.season).toBe(1994);
+    expect(standings.drivers[0]?.driverId).toBe('michael_schumacher');
+    expect(standings.drivers[0]?.points).toBe(92);
+    expect(standings.constructors[0]?.constructorId).toBe('williams');
+    // Failed auxiliary calls must NOT poison cache
+    expect(await cache.get('jolpica:all-results:v2:1994')).toBeNull();
+  });
 });
+
 
