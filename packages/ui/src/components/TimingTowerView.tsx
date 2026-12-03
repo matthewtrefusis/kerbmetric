@@ -15,7 +15,6 @@ import {
 import {
   formatLapTime,
   formatSectorTime,
-  OPENF1_SEASONS,
   timingTowerToCsv,
   type LiveSessionSnapshot,
   type RaceControlMessage,
@@ -25,6 +24,7 @@ import {
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
 import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
+import { SessionSelector } from './SessionSelector.js';
 import { VirtualList } from './VirtualTable.js';
 
 function tireLetter(c: TireCompound): string {
@@ -208,71 +208,93 @@ export function TimingTowerView() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Top Session & Replay Control Strip */}
-      <div className="replay-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span
-            className={`status-chip ${
-              snapshot?.mode === 'live'
-                ? 'status-live'
+      {/* Top Session Selector & Replay Control Panel */}
+      <div className="panel">
+        {/* Row 1: Grand Prix & Session Picker + Track Status */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '10px 14px',
+            borderBottom: '1px solid var(--border-subtle)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span
+              className={`status-chip ${
+                snapshot?.mode === 'live'
+                  ? 'status-live'
+                  : snapshot?.mode === 'replay'
+                    ? 'status-replay'
+                    : 'status-cached'
+              }`}
+            >
+              <Radio size={11} />
+              {snapshot?.mode === 'live'
+                ? 'LIVE TELEMETRY'
                 : snapshot?.mode === 'replay'
-                  ? 'status-replay'
-                  : 'status-cached'
-            }`}
-          >
-            <Radio size={11} />
-            {snapshot?.mode === 'live'
-              ? 'LIVE TELEMETRY'
-              : snapshot?.mode === 'replay'
-                ? 'REPLAY SIMULATION'
-                : 'RECENT SESSION'}
-          </span>
-
-          <select
-            id="timing-year-selector"
-            aria-label="OpenF1 Season Year"
-            className="select-input mono"
-            value={sessionYear}
-            onChange={(e) => {
-              setIsPlaying(false);
-              setScrubLap(undefined);
-              setSessionYear(Number(e.target.value));
-            }}
-          >
-            {OPENF1_SEASONS.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
-
-          <select
-            id="session-selector"
-            className="select-input"
-            value={selectedSessionKey ?? snapshot?.session.sessionKey ?? ''}
-            onChange={(e) => {
-              setIsPlaying(false);
-              setScrubLap(undefined);
-              setSelectedSessionKey(Number(e.target.value));
-            }}
-          >
-            {sessions.map((s) => (
-              <option key={s.sessionKey} value={s.sessionKey}>
-                {s.year} · {s.countryName} ({s.circuitShortName}) · {s.sessionName}
-              </option>
-            ))}
-          </select>
-
-          {snapshot && (
-            <span className={`flag-banner flag-${snapshot.trackStatus}`}>
-              <Flag size={13} />
-              {flagLabel(snapshot.trackStatus)}
+                  ? 'OFFLINE REPLAY'
+                  : 'RACE ARCHIVE'}
             </span>
-          )}
+
+            <SessionSelector
+              idPrefix="timing"
+              year={sessionYear}
+              onYearChange={(y) => {
+                setIsPlaying(false);
+                setScrubLap(undefined);
+                setSessionYear(y);
+              }}
+              sessions={sessions}
+              selectedSessionKey={selectedSessionKey ?? snapshot?.session.sessionKey}
+              onSessionChange={(sk) => {
+                setIsPlaying(false);
+                setScrubLap(undefined);
+                setSelectedSessionKey(sk);
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {snapshot && (
+              <span className={`flag-banner flag-${snapshot.trackStatus}`}>
+                <Flag size={13} />
+                {flagLabel(snapshot.trackStatus)}
+              </span>
+            )}
+            <button
+              id="export-timing-csv"
+              type="button"
+              className="btn btn-sm"
+              onClick={handleExportTiming}
+            >
+              <Download size={13} />
+              CSV
+            </button>
+          </div>
         </div>
 
-        {/* Replay Scrubber */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 260 }}>
+        {/* Row 2: Dedicated Lap-by-Lap Replay Playback Bar */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 10,
+            padding: '8px 14px',
+            background: 'rgba(255, 255, 255, 0.015)',
+          }}
+        >
+          <span
+            className="display-font"
+            style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.06em' }}
+          >
+            LAP REPLAY
+          </span>
+
           <button
             id="replay-play-btn"
             type="button"
@@ -288,8 +310,9 @@ export function TimingTowerView() {
             title={isPlaying ? 'Pause Replay' : 'Play Lap-by-Lap Replay'}
           >
             {isPlaying ? <Pause size={13} /> : <Play size={13} />}
-            {isPlaying ? 'Pause' : 'Replay'}
+            {isPlaying ? 'Pause' : 'Play'}
           </button>
+
           <button
             type="button"
             className="btn btn-sm btn-icon"
@@ -297,10 +320,12 @@ export function TimingTowerView() {
               setIsPlaying(false);
               setScrubLap(1);
             }}
-            title="Restart from Lap 1"
+            title="Jump to Lap 1"
           >
             <RotateCcw size={13} />
           </button>
+
+          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>L1</span>
           <input
             id="replay-lap-slider"
             type="range"
@@ -308,14 +333,34 @@ export function TimingTowerView() {
             min={1}
             max={snapshot?.totalLaps ?? 52}
             value={scrubLap ?? snapshot?.currentLap ?? 1}
-            onChange={(e) => setScrubLap(Number(e.target.value))}
+            onChange={(e) => {
+              setIsPlaying(false);
+              setScrubLap(Number(e.target.value));
+            }}
           />
-          <span className="mono" style={{ fontSize: 12, minWidth: 78, textAlign: 'right' }}>
+          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+            L{snapshot?.totalLaps ?? 52}
+          </span>
+
+          <span
+            className="mono"
+            style={{
+              fontSize: 12,
+              fontWeight: 700,
+              minWidth: 82,
+              textAlign: 'center',
+              padding: '3px 8px',
+              background: 'var(--bg-inset)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 4,
+            }}
+          >
             LAP {snapshot?.currentLap ?? scrubLap ?? 1}/{snapshot?.totalLaps ?? 52}
           </span>
+
           <select
             aria-label="Replay speed"
-            className="select-input"
+            className="select-input mono"
             value={playSpeed}
             onChange={(e) => setPlaySpeed(Number(e.target.value))}
           >
@@ -324,17 +369,20 @@ export function TimingTowerView() {
             <option value={5}>5×</option>
             <option value={10}>10×</option>
           </select>
-        </div>
 
-        <button
-          id="export-timing-csv"
-          type="button"
-          className="btn btn-sm"
-          onClick={handleExportTiming}
-        >
-          <Download size={13} />
-          CSV
-        </button>
+          {scrubLap !== undefined && snapshot && scrubLap < snapshot.totalLaps && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setIsPlaying(false);
+                setScrubLap(undefined);
+              }}
+            >
+              Final Result
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Pit-Wall Command Grid */}

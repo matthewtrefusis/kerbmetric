@@ -179,7 +179,7 @@ export function parseOpenF1Session(raw: OpenF1Session): SessionInfo {
     dateStart: raw.date_start,
     dateEnd: raw.date_end,
     gmtOffset: raw.gmt_offset,
-    totalLaps: raw.session_type === 'Race' ? meta.laps : undefined,
+    totalLaps: raw.session_name === 'Race' ? meta.laps : undefined,
   };
 }
 

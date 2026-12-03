@@ -12,7 +12,6 @@ import {
   formatDelta,
   formatLapTime,
   formatSectorTime,
-  OPENF1_SEASONS,
   telemetryComparisonToCsv,
   telemetryComparisonToJson,
   type SessionInfo,
@@ -22,6 +21,7 @@ import {
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
 import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
+import { SessionSelector } from './SessionSelector.js';
 import { TelemetryCanvas } from './TelemetryCanvas.js';
 import { VirtualList } from './VirtualTable.js';
 
@@ -179,13 +179,10 @@ export function TelemetryStudioView() {
             TELEMETRY STUDIO
           </span>
 
-          <select
-            id="telemetry-year-select"
-            aria-label="OpenF1 Telemetry Year"
-            className="select-input mono"
-            value={sessionYear}
-            onChange={(e) => {
-              const nextYear = Number(e.target.value);
+          <SessionSelector
+            idPrefix="telemetry"
+            year={sessionYear}
+            onYearChange={(nextYear) => {
               setSessionYear(nextYear);
               client.getSessions(nextYear).then((list) => {
                 if (list.length > 0) {
@@ -199,36 +196,18 @@ export function TelemetryStudioView() {
                 }
               });
             }}
-          >
-            {OPENF1_SEASONS.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
-
-          {sessions.length > 0 && (
-            <select
-              id="telemetry-session-select"
-              className="select-input"
-              value={activeSessionKey || ''}
-              onChange={(e) =>
-                openTelemetryComparison({
-                  sessionKey: Number(e.target.value),
-                  driver1: 0,
-                  driver2: 0,
-                  lap1: undefined,
-                  lap2: undefined,
-                })
-              }
-            >
-              {sessions.map((s) => (
-                <option key={s.sessionKey} value={s.sessionKey}>
-                  {s.year} · {s.countryName} ({s.circuitShortName}) · {s.sessionName}
-                </option>
-              ))}
-            </select>
-          )}
+            sessions={sessions}
+            selectedSessionKey={activeSessionKey || undefined}
+            onSessionChange={(sk) =>
+              openTelemetryComparison({
+                sessionKey: sk,
+                driver1: 0,
+                driver2: 0,
+                lap1: undefined,
+                lap2: undefined,
+              })
+            }
+          />
 
           {/* Driver A */}
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
