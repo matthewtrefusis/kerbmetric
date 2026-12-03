@@ -10,13 +10,13 @@ not_found_handling = "single-page-application"
 
 [[kv_namespaces]]
 binding = "F1_CACHE"
-id = "apextelemetry_f1_cache_prod"
-preview_id = "apextelemetry_f1_cache_preview"
+id = "9c303b102d154982b0e024efa9ea68eb"
+preview_id = "5d19cbb423534c95b5835c16f3471043"
 
 [[d1_databases]]
 binding = "F1_DB"
 database_name = "apextelemetry-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "68d52177-120d-4d71-9b3f-081450cc527f"
 migrations_dir = "migrations"
 
 [[durable_objects.bindings]]
