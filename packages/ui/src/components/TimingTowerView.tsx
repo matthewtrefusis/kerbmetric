@@ -158,6 +158,12 @@ export function TimingTowerView() {
     };
   }, [client, selectedSessionKey, scrubLap, startLoading]);
 
+  // Clear stale stints & driver selection whenever switching to a different Grand Prix session
+  useEffect(() => {
+    setStintsData(null);
+    setSelectedDriver(null);
+  }, [selectedSessionKey]);
+
   // Fetch tyre stints AFTER the main timing snapshot finishes for this session
   // so cold session loads don't compete for OpenF1's 3 req/s rate limit and stints hits warm cache.
   const loadedSnapshotKey = snapshot?.session.sessionKey;

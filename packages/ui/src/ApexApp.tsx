@@ -1,11 +1,12 @@
-import React, { useEffect } from 'react';
-import { Activity, Calendar, Cpu, Database, Loader2, SlidersHorizontal, Trophy } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Activity, Calendar, Cpu, Database, Download, Loader2, SlidersHorizontal, Trophy } from 'lucide-react';
 import type { ApexDataClient } from '@apextelemetry/core';
 import { ApexProvider, type AppView, type PlatformBridge, useApex } from './context/ApexContext.js';
 import { TimingTowerView } from './components/TimingTowerView.js';
 import { TelemetryStudioView } from './components/TelemetryStudioView.js';
 import { StandingsHubView } from './components/StandingsHubView.js';
 import { CalendarExplorerView } from './components/CalendarExplorerView.js';
+import { DesktopDownloadModal } from './components/DesktopDownloadModal.js';
 
 const NAV_ITEMS: Array<{ id: AppView; label: string; shortcut: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: 'live', label: 'Command Center', shortcut: '1', icon: Activity },
@@ -16,6 +17,7 @@ const NAV_ITEMS: Array<{ id: AppView; label: string; shortcut: string; icon: Rea
 
 function ApexShell() {
   const { activeView, setActiveView, platform, cacheStats, toast, activeLoadingLabel } = useApex();
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -65,6 +67,18 @@ function ApexShell() {
               {activeLoadingLabel}
             </span>
           )}
+          {platform.target === 'web' && (
+            <button
+              id="download-desktop-app-btn"
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => setDownloadModalOpen(true)}
+              title="Download native ApexTelemetry Desktop app (Windows, macOS, Linux)"
+            >
+              <Download size={12} />
+              Desktop App
+            </button>
+          )}
           <span className="apex-platform-tag" title="Active runtime target">
             <Cpu size={12} color="#E10600" />
             {platform.label}
@@ -90,6 +104,13 @@ function ApexShell() {
         {activeView === 'standings' && <StandingsHubView />}
         {activeView === 'calendar' && <CalendarExplorerView />}
       </main>
+
+      {platform.target === 'web' && (
+        <DesktopDownloadModal
+          open={downloadModalOpen}
+          onClose={() => setDownloadModalOpen(false)}
+        />
+      )}
 
       {toast && (
         <div className="apex-toast" role="status" aria-live="polite">

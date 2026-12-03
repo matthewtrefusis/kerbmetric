@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bell, BellRing, Calendar, Clock, Compass, MapPin, Trophy } from 'lucide-react';
+import { Bell, BellRing, Calendar, Clock, Compass, MapPin, RefreshCw, Trophy } from 'lucide-react';
 import {
   countryCodeToFlag,
   getCircuitMetadata,
@@ -33,6 +33,7 @@ export function CalendarExplorerView() {
   } = useApex();
   const [calendar, setCalendar] = useState<CalendarResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [retryTick, setRetryTick] = useState<number>(0);
   const [selectedRace, setSelectedRace] = useState<RaceWeekend | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -66,7 +67,7 @@ export function CalendarExplorerView() {
       active = false;
       stop();
     };
-  }, [client, season, startLoading]);
+  }, [client, season, startLoading, retryTick]);
 
   const circuitMeta: CircuitMetadata | null = useMemo(() => {
     if (!selectedRace) return null;
@@ -109,16 +110,20 @@ export function CalendarExplorerView() {
         'Session Reminder Armed',
         `Alert set ${preferences.notifyBeforeSessionMinutes} min before ${race.raceName} (${sessionType})`
       );
-      showToast(`Reminder set 15 min before ${race.raceName} ${sessionType}`);
+      showToast(
+        `Reminder set ${preferences.notifyBeforeSessionMinutes} min before ${race.raceName} ${sessionType}`
+      );
     } else {
       showToast(`Removed reminder for ${race.raceName} ${sessionType}`);
     }
   };
 
+  const isHistoricalRateLimited = Boolean(calendar && calendar.mode === 'replay' && season < 2025);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Live Countdown Hero (Current Season) or Historical Season Archive Banner */}
-      {calendar?.nextSession && countdown ? (
+      {!isHistoricalRateLimited && calendar?.nextSession && countdown ? (
         <div className="countdown-hero">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -152,7 +157,7 @@ export function CalendarExplorerView() {
             ))}
           </div>
         </div>
-      ) : calendar ? (
+      ) : !isHistoricalRateLimited && calendar ? (
         <div className="countdown-hero">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -212,6 +217,38 @@ export function CalendarExplorerView() {
         </div>
       </div>
 
+      {isHistoricalRateLimited ? (
+        <section className="panel">
+          <div
+            className="panel-body"
+            style={{
+              padding: '36px 24px',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 12,
+            }}
+          >
+            <Calendar size={26} color="#F59E0B" />
+            <div className="display-font" style={{ fontSize: 16, fontWeight: 700 }}>
+              {season} Race Calendar Temporarily Rate-Limited
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', maxWidth: 460 }}>
+              Jolpica-F1 briefly throttled requests while browsing seasons. Wait a second and retry to load the official {season} Grand Prix schedule.
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setRetryTick((t) => t + 1)}
+              style={{ marginTop: 4 }}
+            >
+              <RefreshCw size={13} />
+              Retry {season} Calendar
+            </button>
+          </div>
+        </section>
+      ) : (
       <div className="split-grid">
         {/* Left: Full Season Calendar */}
         <section className="panel panel-loadable">
@@ -508,6 +545,7 @@ export function CalendarExplorerView() {
           </section>
         )}
       </div>
+      )}
     </div>
   );
 }

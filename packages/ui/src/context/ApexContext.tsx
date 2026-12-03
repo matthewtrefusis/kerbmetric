@@ -42,7 +42,7 @@ interface ApexContextValue {
   refreshCacheStats: () => Promise<void>;
   toast: string | null;
   showToast: (msg: string) => void;
-  buildShareUrl: (overrideView?: AppView) => string;
+  buildShareUrl: (overrideView?: AppView, overrideTelemetry?: Partial<TelemetryRouteParams>) => string;
   activeLoadingLabel: string | null;
   startLoading: (label: string) => () => void;
 }
@@ -175,7 +175,9 @@ export function ApexProvider({
       url.searchParams.set('d1', String(tel.driver1));
       url.searchParams.set('d2', String(tel.driver2));
       if (tel.lap1) url.searchParams.set('l1', String(tel.lap1));
+      else url.searchParams.delete('l1');
       if (tel.lap2) url.searchParams.set('l2', String(tel.lap2));
+      else url.searchParams.delete('l2');
     } else {
       url.searchParams.delete('d1');
       url.searchParams.delete('d2');
@@ -193,14 +195,16 @@ export function ApexProvider({
     [syncUrl, telemetryParams]
   );
 
+  const telemetryParamsRef = React.useRef<TelemetryRouteParams>(telemetryParams);
+  telemetryParamsRef.current = telemetryParams;
+
   const openTelemetryComparison = useCallback(
     (patch: Partial<TelemetryRouteParams>) => {
-      setTelemetryParams((prev) => {
-        const next = { ...prev, ...patch };
-        setActiveViewState('telemetry');
-        syncUrl('telemetry', next);
-        return next;
-      });
+      const next = { ...telemetryParamsRef.current, ...patch };
+      telemetryParamsRef.current = next;
+      setTelemetryParams(next);
+      setActiveViewState('telemetry');
+      syncUrl('telemetry', next);
     },
     [syncUrl]
   );
@@ -235,19 +239,20 @@ export function ApexProvider({
   }, [refreshCacheStats]);
 
   const buildShareUrl = useCallback(
-    (overrideView?: AppView) => {
+    (overrideView?: AppView, overrideTelemetry?: Partial<TelemetryRouteParams>) => {
       const targetView = overrideView ?? activeView;
+      const tel = { ...telemetryParams, ...overrideTelemetry };
       const base =
         typeof window !== 'undefined'
           ? `${window.location.origin}${window.location.pathname}`
           : 'https://apextelemetry.workers.dev/';
       const sp = new URLSearchParams({ view: targetView });
       if (targetView === 'telemetry') {
-        sp.set('session', String(telemetryParams.sessionKey));
-        sp.set('d1', String(telemetryParams.driver1));
-        sp.set('d2', String(telemetryParams.driver2));
-        if (telemetryParams.lap1) sp.set('l1', String(telemetryParams.lap1));
-        if (telemetryParams.lap2) sp.set('l2', String(telemetryParams.lap2));
+        sp.set('session', String(tel.sessionKey));
+        sp.set('d1', String(tel.driver1));
+        sp.set('d2', String(tel.driver2));
+        if (tel.lap1) sp.set('l1', String(tel.lap1));
+        if (tel.lap2) sp.set('l2', String(tel.lap2));
       }
       return `${base}?${sp.toString()}`;
     },

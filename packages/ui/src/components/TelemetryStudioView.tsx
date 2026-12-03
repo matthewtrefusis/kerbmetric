@@ -49,10 +49,10 @@ export function TelemetryStudioView() {
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
 
   useEffect(() => {
-    if (telemetryParams.sessionYear && telemetryParams.sessionYear !== sessionYear) {
+    if (telemetryParams.sessionYear) {
       setSessionYear(telemetryParams.sessionYear);
     }
-  }, [telemetryParams.sessionYear, sessionYear]);
+  }, [telemetryParams.sessionYear]);
 
   useEffect(() => {
     let active = true;
@@ -104,12 +104,15 @@ export function TelemetryStudioView() {
   const activeLap1 = comparison?.driverA.lapNumber ?? telemetryParams.lap1;
   const activeLap2 = comparison?.driverB.lapNumber ?? telemetryParams.lap2;
 
+  // Defer stints fetch until comparison resolves a real sessionKey so cold loads don't contend on OpenF1
+  const resolvedComparisonSessionKey = comparison?.sessionKey;
   useEffect(() => {
+    if (!resolvedComparisonSessionKey) return;
     let active = true;
     setLoadingStints(true);
     const stop = startLoading('Analyzing tire stints & laps…');
     client
-      .getStintAnalysis(telemetryParams.sessionKey)
+      .getStintAnalysis(resolvedComparisonSessionKey)
       .then((res) => {
         if (!active) return;
         setStintsData(res);
@@ -123,10 +126,16 @@ export function TelemetryStudioView() {
       active = false;
       stop();
     };
-  }, [client, telemetryParams.sessionKey, startLoading]);
+  }, [client, resolvedComparisonSessionKey, startLoading]);
 
   const handleCopyDeepLink = async () => {
-    const url = buildShareUrl('telemetry');
+    const url = buildShareUrl('telemetry', {
+      sessionKey: activeSessionKey,
+      driver1: activeDriver1,
+      driver2: activeDriver2,
+      lap1: activeLap1,
+      lap2: activeLap2,
+    });
     await platform.copyDeepLink(url);
     showToast(`Copied shareable deep link: ${comparison?.driverA.driverCode} vs ${comparison?.driverB.driverCode}`);
   };
@@ -203,6 +212,7 @@ export function TelemetryStudioView() {
                 if (list.length > 0) {
                   openTelemetryComparison({
                     sessionKey: list[0]!.sessionKey,
+                    sessionYear: nextYear,
                     driver1: 0,
                     driver2: 0,
                     lap1: undefined,
