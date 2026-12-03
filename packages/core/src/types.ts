@@ -121,6 +121,16 @@ export interface WeatherSnapshot {
   windSpeedMs: number;
   windDirectionDeg: number;
   rainfall: boolean;
+  /** False when upstream weather telemetry is missing or temporarily unavailable */
+  available?: boolean;
+  /** True if rainfall was detected at any point during the session window */
+  hadRainInSession?: boolean;
+  /** Session [min, max] track temperature in °C */
+  trackTempRangeC?: [number, number];
+  /** Session [min, max] air temperature in °C */
+  airTempRangeC?: [number, number];
+  /** Total weather sensor samples recorded during the session */
+  sampleCount?: number;
 }
 
 export interface LiveSessionSnapshot {

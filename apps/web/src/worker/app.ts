@@ -11,6 +11,7 @@ import {
   JolpicaAdapter,
   MemoryCacheStore,
   OpenF1Adapter,
+  RateLimitedHttpClient,
   REPLAY_SESSIONS,
   type CacheStats,
   type UserPreferences,
@@ -21,6 +22,20 @@ import type { WorkerEnv } from './types.js';
 export function createWorkerApp() {
   const app = new Hono<{ Bindings: WorkerEnv }>();
   const isolateL1Cache = new MemoryCacheStore(350);
+  // Share token buckets across concurrent Worker requests (e.g. snapshot + stints)
+  // so cold-cache loads never burst past OpenF1's 3 req/s free-tier limit.
+  const openf1Http = new RateLimitedHttpClient({
+    maxRequests: 3,
+    windowMs: 1100,
+    maxRetries: 3,
+    timeoutMs: 10000,
+  });
+  const jolpicaHttp = new RateLimitedHttpClient({
+    maxRequests: 3,
+    windowMs: 1000,
+    maxRetries: 2,
+    timeoutMs: 10000,
+  });
 
   app.use('/api/*', cors());
 
@@ -28,8 +43,8 @@ export function createWorkerApp() {
     const cache = new CloudflareMultiTierCache(env, isolateL1Cache);
     return {
       cache,
-      openf1: new OpenF1Adapter({ cache }),
-      jolpica: new JolpicaAdapter({ cache }),
+      openf1: new OpenF1Adapter({ cache, http: openf1Http }),
+      jolpica: new JolpicaAdapter({ cache, http: jolpicaHttp }),
     };
   };
 

@@ -121,16 +121,38 @@ export interface CachedResult<T> {
   stale: boolean;
 }
 
+export interface WithCacheOptions<T> {
+  nowMs?: () => number;
+  /** Return false to skip persisting empty/invalid upstream responses into the cache */
+  shouldCache?: (value: T) => boolean;
+}
+
+const inFlightByStore = new WeakMap<CacheStore, Map<string, Promise<CachedResult<unknown>>>>();
+
+function getInFlightMap(store: CacheStore): Map<string, Promise<CachedResult<unknown>>> {
+  let map = inFlightByStore.get(store);
+  if (!map) {
+    map = new Map();
+    inFlightByStore.set(store, map);
+  }
+  return map;
+}
+
 /**
- * Cache-aside helper with stale-while-revalidate fallback on upstream failures.
+ * Cache-aside helper with stale-while-revalidate fallback on upstream failures,
+ * in-flight single-flight deduplication per store+key, and optional cache-write guard.
  */
 export async function withCache<T>(
   store: CacheStore,
   key: string,
   tier: CacheTier,
   fetcher: () => Promise<T>,
-  nowMs: () => number = Date.now
+  nowOrOptions?: (() => number) | WithCacheOptions<T>
 ): Promise<CachedResult<T>> {
+  const nowMs =
+    typeof nowOrOptions === 'function' ? nowOrOptions : (nowOrOptions?.nowMs ?? Date.now);
+  const shouldCache = typeof nowOrOptions === 'function' ? undefined : nowOrOptions?.shouldCache;
+
   const policy = CACHE_POLICIES[tier];
   const existing = await store.get<T>(key);
   const now = nowMs();
@@ -139,17 +161,32 @@ export async function withCache<T>(
     return { data: existing.value, hit: true, stale: false };
   }
 
-  try {
-    const fresh = await fetcher();
-    await store.set(key, fresh, policy);
-    return { data: fresh, hit: false, stale: false };
-  } catch (err) {
-    const swrDeadline = existing
-      ? existing.expiresAtMs + policy.staleWhileRevalidateSeconds * 1000
-      : 0;
-    if (existing && now <= swrDeadline) {
-      return { data: existing.value, hit: true, stale: true };
-    }
-    throw err;
+  const inFlight = getInFlightMap(store);
+  const pending = inFlight.get(key);
+  if (pending) {
+    return pending as Promise<CachedResult<T>>;
   }
+
+  const work: Promise<CachedResult<T>> = (async () => {
+    try {
+      const fresh = await fetcher();
+      if (!shouldCache || shouldCache(fresh)) {
+        await store.set(key, fresh, policy);
+      }
+      return { data: fresh, hit: false, stale: false };
+    } catch (err) {
+      const swrDeadline = existing
+        ? existing.expiresAtMs + policy.staleWhileRevalidateSeconds * 1000
+        : 0;
+      if (existing && now <= swrDeadline) {
+        return { data: existing.value, hit: true, stale: true };
+      }
+      throw err;
+    } finally {
+      inFlight.delete(key);
+    }
+  })();
+
+  inFlight.set(key, work as Promise<CachedResult<unknown>>);
+  return work;
 }

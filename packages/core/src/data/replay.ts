@@ -501,6 +501,22 @@ export function buildReplayLiveSnapshot(lap = 38, sessionKey = 99101): LiveSessi
   else if (clampedLap === 28 || clampedLap === 29) trackStatus = 'SC';
   else if (clampedLap === 27) trackStatus = 'YELLOW';
 
+  const replayStartMs = Date.parse(session.dateStart);
+  const weatherTimestamp = Number.isFinite(replayStartMs)
+    ? new Date(replayStartMs + clampedLap * 90_000).toISOString()
+    : new Date().toISOString();
+
+  // Circuit-specific baseline climate for offline replay sessions
+  const climate =
+    session.circuitId === 'monza'
+      ? { baseAir: 26.8, baseTrack: 41.2, baseHumidity: 44, pressure: 1016.8, windMs: 2.1, windDir: 175 }
+      : session.circuitId === 'monaco'
+        ? { baseAir: 23.4, baseTrack: 38.6, baseHumidity: 58, pressure: 1018.2, windMs: 2.9, windDir: 145 }
+        : { baseAir: 21.4, baseTrack: 33.2, baseHumidity: 56, pressure: 1014.6, windMs: 4.2, windDir: 225 };
+
+  const airTemp = Number((climate.baseAir + Math.sin(clampedLap * 0.12) * 0.8).toFixed(1));
+  const trackTemp = Number((climate.baseTrack - clampedLap * 0.06 + Math.cos(clampedLap * 0.1) * 0.9).toFixed(1));
+
   return {
     mode: 'replay',
     fetchedAt: new Date().toISOString(),
@@ -513,14 +529,25 @@ export function buildReplayLiveSnapshot(lap = 38, sessionKey = 99101): LiveSessi
     timingTower,
     raceControl: activeRc,
     weather: {
-      timestamp: new Date().toISOString(),
-      airTemperatureC: Number((21.4 + Math.sin(clampedLap * 0.12) * 0.8).toFixed(1)),
-      trackTemperatureC: Number((33.2 - clampedLap * 0.07 + Math.cos(clampedLap * 0.1) * 1.1).toFixed(1)),
-      humidityPct: Math.round(54 + clampedLap * 0.15),
-      pressureHpa: 1014.6,
-      windSpeedMs: Number((4.2 + Math.sin(clampedLap * 0.25) * 1.3).toFixed(1)),
-      windDirectionDeg: (225 + clampedLap * 2) % 360,
+      timestamp: weatherTimestamp,
+      airTemperatureC: airTemp,
+      trackTemperatureC: trackTemp,
+      humidityPct: Number((climate.baseHumidity + clampedLap * 0.12).toFixed(1)),
+      pressureHpa: climate.pressure,
+      windSpeedMs: Number((climate.windMs + Math.sin(clampedLap * 0.25) * 0.9).toFixed(1)),
+      windDirectionDeg: (climate.windDir + clampedLap * 2) % 360,
       rainfall: false,
+      available: true,
+      hadRainInSession: false,
+      trackTempRangeC: [
+        Number(Math.min(trackTemp, climate.baseTrack - totalLaps * 0.06 - 0.8).toFixed(1)),
+        Number(Math.max(trackTemp, climate.baseTrack + 0.9).toFixed(1)),
+      ],
+      airTempRangeC: [
+        Number((climate.baseAir - 0.8).toFixed(1)),
+        Number((climate.baseAir + 0.8).toFixed(1)),
+      ],
+      sampleCount: totalLaps,
     },
     replayProgress: {
       frameIndex: clampedLap,

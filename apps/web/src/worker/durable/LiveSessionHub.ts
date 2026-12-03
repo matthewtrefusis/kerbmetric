@@ -18,6 +18,7 @@ interface Subscriber {
 export class LiveSessionHub implements DurableObject {
   private readonly state: DurableObjectState;
   private readonly env: WorkerEnv;
+  private readonly openf1 = new OpenF1Adapter();
   private readonly subscribers = new Set<Subscriber>();
   private readonly encoder = new TextEncoder();
   private lastSnapshot: LiveSessionSnapshot | null = null;
@@ -91,8 +92,7 @@ export class LiveSessionHub implements DurableObject {
   private async fetchFreshSnapshot(sessionKey?: number): Promise<LiveSessionSnapshot> {
     if (this.env.DISABLE_UPSTREAM !== 'true') {
       try {
-        const openf1 = new OpenF1Adapter();
-        const live = await openf1.getLatestLiveSnapshot(sessionKey);
+        const live = await this.openf1.getLatestLiveSnapshot(sessionKey);
         if (live && live.mode === 'live' && live.timingTower.length > 0) {
           this.lastSnapshot = live;
           return live;

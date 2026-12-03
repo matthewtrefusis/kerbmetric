@@ -464,3 +464,227 @@ describe('26-Circuit Catalog & OpenF1 real-session enhancements', () => {
     expect(scheckter?.deltaPoints).toBe(0);
   });
 });
+
+describe('Track Weather Accuracy & Cache-Poisoning Protection', () => {
+  it('selects in-session weather accurately, excludes post-race cooldown drift, and tracks rain history across scrubbed laps', async () => {
+    const { selectWeatherSnapshot } = await import('../src/index.js');
+    const samples = [
+      // Pre-grid reading 50 mins before start
+      {
+        date: '2025-07-06T13:10:00.000000+00:00',
+        air_temperature: 17.0,
+        track_temperature: 22.0,
+        humidity: 88,
+        pressure: 988.5,
+        wind_speed: 0.9,
+        wind_direction: 170,
+        rainfall: 0,
+      },
+      // Rain mid-race (notice +00:00 offset with microseconds)
+      {
+        date: '2025-07-06T14:27:00.600000+00:00',
+        air_temperature: 18.5,
+        track_temperature: 21.5,
+        humidity: 72,
+        pressure: 988.6,
+        wind_speed: 5.8,
+        wind_direction: 69,
+        rainfall: 1,
+      },
+      // OpenF1 track-sensor 0°C dropout glitch (must be ignored for both reading & range)
+      {
+        date: '2025-07-06T14:27:30.000000+00:00',
+        air_temperature: 18.5,
+        track_temperature: 0,
+        humidity: 72,
+        pressure: 988.6,
+        wind_speed: 5.8,
+        wind_direction: 69,
+        rainfall: 1,
+      },
+      // Drying at race finish (chequered flag ~15:32)
+      {
+        date: '2025-07-06T15:31:00.200000+00:00',
+        air_temperature: 19.6,
+        track_temperature: 24.8,
+        humidity: 63,
+        pressure: 988.9,
+        wind_speed: 1.7,
+        wind_direction: 99,
+        rainfall: 0,
+      },
+      // Post-podium cooldown 45 mins after chequered flag (should be excluded!)
+      {
+        date: '2025-07-06T16:17:00.000000+00:00',
+        air_temperature: 15.2,
+        track_temperature: 17.1,
+        humidity: 75,
+        pressure: 989.4,
+        wind_speed: 0.4,
+        wind_direction: 20,
+        rainfall: 0,
+      },
+    ];
+
+    // Final race view: picks 15:31 chequered-flag sample (NOT 16:17 post-race) and remembers rain earlier
+    const finalWeather = selectWeatherSnapshot({
+      samples,
+      sessionStart: '2025-07-06T14:00:00+00:00',
+      sessionEnd: '2025-07-06T16:00:00+00:00',
+      lastLapEndTimestamp: '2025-07-06T15:32:00.000Z',
+      cutoffTimestamp: null,
+      isLive: false,
+    });
+    expect(finalWeather.available).toBe(true);
+    expect(finalWeather.trackTemperatureC).toBe(24.8);
+    expect(finalWeather.airTemperatureC).toBe(19.6);
+    expect(finalWeather.rainfall).toBe(false);
+    expect(finalWeather.hadRainInSession).toBe(true);
+    expect(finalWeather.trackTempRangeC).toEqual([21.5, 24.8]);
+    expect(finalWeather.airTempRangeC).toEqual([18.5, 19.6]);
+
+    // Scrubbing to mid-race with a .000Z ISO cutoff matches the +00:00 rainy reading accurately
+    const midRaceWeather = selectWeatherSnapshot({
+      samples,
+      sessionStart: '2025-07-06T14:00:00+00:00',
+      sessionEnd: '2025-07-06T16:00:00+00:00',
+      lastLapEndTimestamp: '2025-07-06T15:32:00.000Z',
+      cutoffTimestamp: '2025-07-06T14:28:00.000Z',
+      isLive: false,
+    });
+    expect(midRaceWeather.rainfall).toBe(true);
+    expect(midRaceWeather.trackTemperatureC).toBe(21.5);
+    expect(midRaceWeather.windSpeedMs).toBe(5.8);
+
+    // Empty sample array reports unavailable instead of fabricated 36.5°C fallback
+    const missingWeather = selectWeatherSnapshot({
+      samples: [],
+      sessionStart: '2026-12-06T13:00:00+00:00',
+    });
+    expect(missingWeather.available).toBe(false);
+  });
+
+  it('does not poison cache on transient OpenF1 weather 429 and recovers on retry', async () => {
+    const { OpenF1Adapter, RateLimitedHttpClient } = await import('../src/index.js');
+    const cache = new MemoryCacheStore();
+    let weatherCalls = 0;
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('/sessions?session_key=11428')) {
+        return new Response(
+          JSON.stringify([
+            {
+              session_key: 11428,
+              meeting_key: 1301,
+              year: 2026,
+              session_name: 'Race',
+              session_type: 'Race',
+              circuit_key: 150,
+              circuit_short_name: 'Lusail',
+              country_name: 'Qatar',
+              country_code: 'QAT',
+              location: 'Lusail',
+              date_start: '2026-11-29T16:00:00+00:00',
+              date_end: '2026-11-29T18:00:00+00:00',
+              gmt_offset: '03:00:00',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/drivers?')) {
+        return new Response(
+          JSON.stringify([
+            { driver_number: 1, name_acronym: 'VER', full_name: 'Max Verstappen', team_name: 'Red Bull Racing', team_colour: '3671C6' },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/position?')) {
+        return new Response(
+          JSON.stringify([{ driver_number: 1, position: 1, date: '2026-11-29T17:20:00+00:00' }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/laps?')) {
+        return new Response(
+          JSON.stringify([
+            { driver_number: 1, lap_number: 1, date_start: '2026-11-29T16:00:00+00:00', lap_duration: 85.0, duration_sector_1: 28.0, duration_sector_2: 31.0, duration_sector_3: 26.0 },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/stints?')) {
+        return new Response(
+          JSON.stringify([{ driver_number: 1, stint_number: 1, lap_start: 1, lap_end: 1, compound: 'MEDIUM', tyre_age_at_start: 0 }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/weather?')) {
+        weatherCalls += 1;
+        if (weatherCalls === 1) {
+          return new Response('Too Many Requests', { status: 429 });
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              date: '2026-11-29T16:01:00.000000+00:00',
+              air_temperature: 25.1,
+              track_temperature: 28.9,
+              humidity: 58.3,
+              pressure: 1017.2,
+              wind_speed: 1.2,
+              wind_direction: 156,
+              rainfall: 0,
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    };
+
+    const http = new RateLimitedHttpClient({
+      maxRequests: 20,
+      windowMs: 1000,
+      maxRetries: 0,
+      fetchFn: mockFetch,
+    });
+    const adapter = new OpenF1Adapter({ cache, http });
+
+    // First call: /weather returns 429 -> reports unavailable and does NOT poison cache
+    const first = await adapter.getLatestLiveSnapshot(11428);
+    expect(first?.weather.available).toBe(false);
+    expect(await cache.get('openf1:weather:v2:11428')).toBeNull();
+
+    // Second call: /weather succeeds -> returns real 28.9°C track temp and caches it
+    const second = await adapter.getLatestLiveSnapshot(11428);
+    expect(second?.weather.available).toBe(true);
+    expect(second?.weather.trackTemperatureC).toBe(28.9);
+    expect(second?.weather.airTemperatureC).toBe(25.1);
+    expect(await cache.get('openf1:weather:v2:11428')).not.toBeNull();
+  });
+
+  it('deduplicates concurrent in-flight withCache fetches for the same store and key', async () => {
+    const store = new MemoryCacheStore();
+    let calls = 0;
+    const fetcher = async () => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 25));
+      return [1, 2, 3];
+    };
+
+    const [a, b, c] = await Promise.all([
+      withCache(store, 'dedup:key', 'historical-season', fetcher),
+      withCache(store, 'dedup:key', 'historical-season', fetcher),
+      withCache(store, 'dedup:key', 'historical-season', fetcher),
+    ]);
+
+    expect(calls).toBe(1);
+    expect(a.data).toEqual([1, 2, 3]);
+    expect(b.data).toEqual([1, 2, 3]);
+    expect(c.data).toEqual([1, 2, 3]);
+  });
+});
+

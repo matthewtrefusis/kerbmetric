@@ -63,6 +63,26 @@ const MINI_SECTOR_COLORS: Record<'purple' | 'green' | 'yellow' | 'pit' | 'none',
   none: 'rgba(255,255,255,0.12)',
 };
 
+const COMPASS_POINTS = [
+  'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
+  'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW',
+] as const;
+
+function windDirectionToCardinal(deg: number): string {
+  const norm = ((deg % 360) + 360) % 360;
+  return COMPASS_POINTS[Math.round(norm / 22.5) % 16] ?? 'N';
+}
+
+function formatUtcTime(iso: string | undefined): string {
+  if (!iso) return '';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm} UTC`;
+}
+
 export function TimingTowerView() {
   const {
     client,
@@ -820,96 +840,203 @@ export function TimingTowerView() {
           )}
           {/* Track Weather Telemetry */}
           <section className="panel">
-            <div className="panel-header">
-              <h2 className="panel-title">
-                <Thermometer size={15} color="#38BDF8" />
-                Track Weather
-              </h2>
-              <span
-                className="mono"
-                style={{
-                  fontSize: 11,
-                  color: snapshot?.weather.rainfall ? '#38BDF8' : 'var(--timing-green)',
-                }}
-              >
-                {snapshot?.weather.rainfall ? 'WET TRACK' : 'DRY'}
-              </span>
-            </div>
-            <div className="panel-body">
-              <div className="weather-grid">
-                <div className="metric-box">
-                  <div className="metric-label">Track Temp</div>
-                  <div className="metric-value">
-                    {snapshot?.weather.trackTemperatureC.toFixed(1) ?? '—'}°C
-                  </div>
-                </div>
-                <div className="metric-box">
-                  <div className="metric-label">Air Temp</div>
-                  <div className="metric-value">
-                    {snapshot?.weather.airTemperatureC.toFixed(1) ?? '—'}°C
-                  </div>
-                </div>
-                <div className="metric-box">
-                  <div className="metric-label">Humidity</div>
-                  <div className="metric-value">
-                    {snapshot?.weather.humidityPct ?? '—'}%
-                  </div>
-                </div>
-                <div className="metric-box">
-                  <div className="metric-label">Pressure</div>
-                  <div className="metric-value" style={{ fontSize: 14 }}>
-                    {snapshot?.weather.pressureHpa.toFixed(1) ?? '—'} hPa
-                  </div>
-                </div>
-              </div>
+            {(() => {
+              const w = snapshot?.weather;
+              const weatherAvailable = Boolean(w && w.available !== false);
+              const windDeg = w?.windDirectionDeg ?? 0;
+              const windKph = w ? w.windSpeedMs * 3.6 : 0;
+              const cardinal = windDirectionToCardinal(windDeg);
+              const statusText = !w
+                ? '—'
+                : !weatherAvailable
+                  ? 'UNAVAILABLE'
+                  : w.rainfall
+                    ? 'WET · RAIN'
+                    : w.hadRainInSession
+                      ? 'DRY · RAIN EARLIER'
+                      : 'DRY';
+              const statusColor = !weatherAvailable
+                ? 'var(--text-muted)'
+                : w?.rainfall
+                  ? '#38BDF8'
+                  : w?.hadRainInSession
+                    ? '#F59E0B'
+                    : 'var(--timing-green)';
+              const readingContext = snapshot
+                ? scrubLap !== undefined
+                  ? `Lap ${snapshot.currentLap}`
+                  : snapshot.mode === 'live'
+                    ? 'Live'
+                    : 'Chequered'
+                : '';
+              const readingUtc = formatUtcTime(w?.timestamp);
 
-              <div
-                className="metric-box"
-                style={{
-                  marginTop: 8,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <div>
-                  <div className="metric-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <Wind size={11} /> Wind Vector
+              return (
+                <>
+                  <div className="panel-header">
+                    <h2 className="panel-title">
+                      <Thermometer size={15} color="#38BDF8" />
+                      Track Weather
+                    </h2>
+                    <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: statusColor }}>
+                      {statusText}
+                    </span>
                   </div>
-                  <div className="metric-value" style={{ fontSize: 15 }}>
-                    {snapshot?.weather.windSpeedMs.toFixed(1) ?? '—'} m/s ·{' '}
-                    {snapshot?.weather.windDirectionDeg ?? 0}°
-                  </div>
-                </div>
-                <svg width="42" height="42" viewBox="0 0 42 42" aria-label="Wind direction compass">
-                  <circle cx="21" cy="21" r="18" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="1.5" />
-                  <text x="21" y="9" textAnchor="middle" fill="#647084" fontSize="7" fontFamily="monospace">N</text>
-                  <g transform={`rotate(${snapshot?.weather.windDirectionDeg ?? 0} 21 21)`}>
-                    <line x1="21" y1="30" x2="21" y2="11" stroke="#38BDF8" strokeWidth="2" strokeLinecap="round" />
-                    <polygon points="21,8 17,15 25,15" fill="#38BDF8" />
-                  </g>
-                </svg>
-              </div>
+                  <div className="panel-body">
+                    {snapshot && !weatherAvailable ? (
+                      <div
+                        className="metric-box"
+                        style={{
+                          padding: '14px 12px',
+                          textAlign: 'center',
+                          color: 'var(--text-muted)',
+                          fontSize: 12,
+                        }}
+                      >
+                        Trackside weather sensor data is currently unavailable from OpenF1 for this session.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="weather-grid">
+                          <div className="metric-box">
+                            <div className="metric-label">Track Temp</div>
+                            <div className="metric-value">
+                              {w ? `${w.trackTemperatureC.toFixed(1)}°C` : '—'}
+                            </div>
+                            {w?.trackTempRangeC &&
+                              w.trackTempRangeC[1] - w.trackTempRangeC[0] >= 0.2 && (
+                                <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+                                  {w.trackTempRangeC[0].toFixed(1)}–{w.trackTempRangeC[1].toFixed(1)}°C
+                                </div>
+                              )}
+                          </div>
+                          <div className="metric-box">
+                            <div className="metric-label">Air Temp</div>
+                            <div className="metric-value">
+                              {w ? `${w.airTemperatureC.toFixed(1)}°C` : '—'}
+                            </div>
+                            {w?.airTempRangeC &&
+                              w.airTempRangeC[1] - w.airTempRangeC[0] >= 0.2 && (
+                                <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+                                  {w.airTempRangeC[0].toFixed(1)}–{w.airTempRangeC[1].toFixed(1)}°C
+                                </div>
+                              )}
+                          </div>
+                          <div className="metric-box">
+                            <div className="metric-label">Humidity</div>
+                            <div className="metric-value">
+                              {w ? `${w.humidityPct.toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                          <div className="metric-box">
+                            <div className="metric-label">Pressure</div>
+                            <div className="metric-value" style={{ fontSize: 14 }}>
+                              {w ? `${w.pressureHpa.toFixed(1)} hPa` : '—'}
+                            </div>
+                          </div>
+                        </div>
 
-              <div
-                style={{
-                  marginTop: 8,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: 11,
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <CloudRain size={12} /> Precipitation: {snapshot?.weather.rainfall ? 'Active' : '0.0 mm/h'}
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Gauge size={12} /> Sector Legend: <span className="sector-purple">OB</span> /{' '}
-                  <span className="sector-green">PB</span> / <span className="sector-yellow">SL</span>
-                </span>
-              </div>
-            </div>
+                        <div
+                          className="metric-box"
+                          style={{
+                            marginTop: 8,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                          }}
+                        >
+                          <div>
+                            <div className="metric-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                              <Wind size={11} /> Wind Vector
+                            </div>
+                            <div className="metric-value" style={{ fontSize: 14.5 }}>
+                              {w ? `${w.windSpeedMs.toFixed(1)} m/s` : '—'}
+                              {w && (
+                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
+                                  {' '}({windKph.toFixed(1)} km/h)
+                                </span>
+                              )}
+                            </div>
+                            <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                              {w ? `From ${cardinal} (${windDeg}°)` : '—'}
+                            </div>
+                          </div>
+                          <svg
+                            width="48"
+                            height="48"
+                            viewBox="0 0 48 48"
+                            aria-label={`Wind blowing from ${cardinal} (${windDeg}°)`}
+                          >
+                            <circle cx="24" cy="24" r="20" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="1.5" />
+                            <text x="24" y="10" textAnchor="middle" fill="#94A3B8" fontSize="6.5" fontFamily="monospace" fontWeight="700">N</text>
+                            <text x="39" y="26.5" textAnchor="middle" fill="#647084" fontSize="6" fontFamily="monospace">E</text>
+                            <text x="24" y="42.5" textAnchor="middle" fill="#647084" fontSize="6" fontFamily="monospace">S</text>
+                            <text x="9" y="26.5" textAnchor="middle" fill="#647084" fontSize="6" fontFamily="monospace">W</text>
+                            {/* Meteorological wind direction: dot at origin bearing (FROM), arrow pointing downwind (TO) */}
+                            <g transform={`rotate(${windDeg} 24 24)`}>
+                              <circle cx="24" cy="12" r="2.2" fill="#38BDF8" />
+                              <line x1="24" y1="14" x2="24" y2="33" stroke="#38BDF8" strokeWidth="1.9" strokeLinecap="round" />
+                              <polygon points="24,37 20.5,30.5 27.5,30.5" fill="#38BDF8" />
+                            </g>
+                          </svg>
+                        </div>
+                      </>
+                    )}
+
+                    <div
+                      style={{
+                        marginTop: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <CloudRain size={12} /> Rain Sensor:{' '}
+                        {!weatherAvailable
+                          ? '—'
+                          : w?.rainfall
+                            ? 'Rain Detected'
+                            : w?.hadRainInSession
+                              ? 'Dry (Wet Earlier)'
+                              : 'Dry'}
+                      </span>
+                      {readingUtc && weatherAvailable && (
+                        <span className="mono" style={{ fontSize: 10.5 }}>
+                          {readingContext} · {readingUtc}
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      style={{
+                        marginTop: 6,
+                        paddingTop: 6,
+                        borderTop: '1px solid rgba(255,255,255,0.06)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: 10.5,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Gauge size={12} /> Sector Legend
+                      </span>
+                      <span className="mono">
+                        <span className="sector-purple">OB</span> Best ·{' '}
+                        <span className="sector-green">PB</span> Personal ·{' '}
+                        <span className="sector-yellow">SL</span> Slower
+                      </span>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </section>
 
           {/* Live Race Control Feed */}
