@@ -1,0 +1,37 @@
+# ApexTelemetry — Robots & AI Crawler Policy
+# Explicitly welcomes both traditional search engines and AI search/answer crawlers.
+
+User-agent: *
+Allow: /
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/live/stream
+Disallow: /api/preferences
+Disallow: /api/cache/
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+Sitemap: https://apex-telemetry-web.matthewtrefusis.workers.dev/sitemap.xml
+# LLM-friendly index: https://apex-telemetry-web.matthewtrefusis.workers.dev/llms.txt

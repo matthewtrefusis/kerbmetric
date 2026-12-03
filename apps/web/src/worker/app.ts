@@ -429,7 +429,7 @@ export function createWorkerApp() {
     return c.json({ saved: true, preferences: prefs });
   });
 
-  // Edge SPA fallback with dynamic OpenGraph deep-link metadata for shareable telemetry URLs
+  // Edge SPA fallback with dynamic per-view SEO, OpenGraph, and Twitter Card metadata
   app.get('*', async (c) => {
     if (!c.env?.ASSETS) {
       return c.text('ApexTelemetry API Worker running. Build frontend assets for SPA serving.', 200);
@@ -439,18 +439,78 @@ export function createWorkerApp() {
     const contentType = assetResponse.headers.get('content-type') ?? '';
     const view = c.req.query('view');
 
-    if (contentType.includes('text/html') && view === 'telemetry') {
-      const d1 = c.req.query('d1') ?? '4';
-      const d2 = c.req.query('d2') ?? '1';
-      const html = await assetResponse.text();
-      const title = `ApexTelemetry — Driver #${d1} vs #${d2} Telemetry Comparison`;
-      const desc = `Interactive Formula 1 speed trace, delta-time curve, throttle/brake, and tire stint comparison for cars #${d1} and #${d2}.`;
-      const enriched = html
-        .replace(/<title>.*?<\/title>/, `<title>${title}</title>`)
-        .replace(
-          '</head>',
-          `<meta property="og:title" content="${title}" /><meta property="og:description" content="${desc}" /></head>`
-        );
+    if (
+      contentType.includes('text/html') &&
+      (view === 'telemetry' || view === 'standings' || view === 'calendar' || view === 'live')
+    ) {
+      const origin = new URL(c.req.url).origin;
+      let title = 'ApexTelemetry — Formula 1 Live Timing, Telemetry & Championship Suite';
+      let desc =
+        'Interactive Formula 1 pit-wall tracking suite with live timing tower, telemetry lap comparison, tire degradation curves, and 1950–2026 championship archive.';
+      let canonical = `${origin}/?view=${view}`;
+
+      if (view === 'telemetry') {
+        const d1 = c.req.query('d1');
+        const d2 = c.req.query('d2');
+        if (d1 && d2 && d1 !== '0' && d2 !== '0') {
+          title = `ApexTelemetry — Driver #${d1} vs #${d2} Telemetry Comparison`;
+          desc = `Interactive Formula 1 speed trace, delta-time curve, throttle/brake, gear, DRS, and tire stint comparison for cars #${d1} and #${d2}.`;
+        } else {
+          title = 'ApexTelemetry — F1 Telemetry Studio & Lap Comparison';
+          desc = 'Compare Formula 1 driver speed traces, delta-time curves, braking zones, circuit dominance heatmaps, and tire degradation slopes.';
+        }
+      } else if (view === 'standings') {
+        title = 'ApexTelemetry — Formula 1 Championship Hub (1950–2026 WDC & WCC)';
+        desc = 'Explore all 77 Formula 1 seasons (1950–2026) with WDC & WCC tables, teammate head-to-head matrices, race classifications, and a What-If title simulator.';
+      } else if (view === 'calendar') {
+        title = 'ApexTelemetry — Formula 1 Race Schedule & 26-Circuit Explorer';
+        desc = 'Browse Formula 1 Grand Prix calendars from 1950 to 2026 with live session countdowns, local/UTC timetables, and detailed SVG circuit profiles.';
+      } else if (view === 'live') {
+        title = 'ApexTelemetry — Formula 1 Command Center & Live Timing Tower';
+        desc = 'Real-time and replay Formula 1 timing tower with sector splits, mini-sectors, live track map, track weather telemetry, and Tyre Strategy Gantt.';
+      }
+
+      const upsertTag = (doc: string, pattern: RegExp, tag: string) =>
+        pattern.test(doc) ? doc.replace(pattern, tag) : doc.replace('</head>', `${tag}</head>`);
+
+      let enriched = await assetResponse.text();
+      enriched = enriched.replace(/<title>[\s\S]*?<\/title>/, `<title>${title}</title>`);
+      enriched = upsertTag(
+        enriched,
+        /<meta\s+name="description"\s+content="[^"]*"\s*\/>/,
+        `<meta name="description" content="${desc}" />`
+      );
+      enriched = upsertTag(
+        enriched,
+        /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/,
+        `<link rel="canonical" href="${canonical}" />`
+      );
+      enriched = upsertTag(
+        enriched,
+        /<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/,
+        `<meta property="og:url" content="${canonical}" />`
+      );
+      enriched = upsertTag(
+        enriched,
+        /<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/,
+        `<meta property="og:title" content="${title}" />`
+      );
+      enriched = upsertTag(
+        enriched,
+        /<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/,
+        `<meta property="og:description" content="${desc}" />`
+      );
+      enriched = upsertTag(
+        enriched,
+        /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/,
+        `<meta name="twitter:title" content="${title}" />`
+      );
+      enriched = upsertTag(
+        enriched,
+        /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/,
+        `<meta name="twitter:description" content="${desc}" />`
+      );
+
       return new Response(enriched, {
         status: assetResponse.status,
         headers: assetResponse.headers,

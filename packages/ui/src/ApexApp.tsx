@@ -20,6 +20,16 @@ function ApexShell() {
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
 
   useEffect(() => {
+    const viewTitles: Record<AppView, string> = {
+      live: 'ApexTelemetry — Command Center & Live F1 Timing Tower',
+      telemetry: 'ApexTelemetry — F1 Telemetry Studio & Lap Comparison',
+      standings: 'ApexTelemetry — F1 Championship Hub (1950–2026)',
+      calendar: 'ApexTelemetry — F1 Schedule & 26-Circuit Explorer',
+    };
+    document.title = viewTitles[activeView];
+  }, [activeView]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;

@@ -1,0 +1,47 @@
+# ApexTelemetry — Full Technical Reference for AI Agents & Crawlers
+
+> ApexTelemetry is a cross-platform Formula 1 pit-wall telemetry and analytics suite running on Cloudflare Workers (Hono, Edge Cache API, KV, D1, Durable Objects) and Tauri v2 (Rust, SQLite, System Tray, Native Notifications).
+
+- **Live Web App:** https://apex-telemetry-web.matthewtrefusis.workers.dev/
+- **GitHub Repository:** https://github.com/matthewtrefusis/apex-telemetry
+- **Desktop Releases:** https://github.com/matthewtrefusis/apex-telemetry/releases/latest
+
+## Data Coverage & Upstream Sources
+
+1. **OpenF1 (`https://api.openf1.org/v1`) — 2023 to 2026:**
+   - Provides session lists, driver rosters/headshots, live/historical positions, downsampled intervals, lap & sector times, mini-sector segment statuses, tire stints, pit stops, FIA race control bulletins, car telemetry (`speed`, `throttle`, `brake`, `n_gear`, `rpm`, `drs`), and trackside weather sensors.
+   - Weather telemetry filters out sensor-dropout glitches (`track_temperature <= 1°C`), scopes readings to the actual session window, tracks `hadRainInSession`, and computes session `[min, max]` track and air temperature ranges.
+2. **Jolpica-F1 (`https://api.jolpi.ca/ergast/f1`) — 1950 to 2026 (77 F1 Seasons):**
+   - Provides World Drivers' Championship (WDC), World Constructors' Championship (WCC, 1958–2026), full race calendars, Grand Prix winners, and paginated round-by-round classifications.
+   - All driver statistics and What-If championship projections are keyed by unique `driverId` to prevent 3-letter code collisions in pre-2004 seasons.
+
+## Public HTTP API Reference
+
+Base URL: `https://apex-telemetry-web.matthewtrefusis.workers.dev`
+
+| Endpoint | Query / Path Params | Description |
+| --- | --- | --- |
+| `GET /api/health` | — | Service health and Cloudflare binding status (`kv`, `d1`, `durableObject`). |
+| `GET /api/sessions` | `year` (`2023`–`2026`) | Started Race, Qualifying, and Sprint sessions ordered newest-first. |
+| `GET /api/live/snapshot` | `sessionKey`, `replayLap` | Timing tower, sectors, mini-sectors, tire age, pit stops, weather, and race control. |
+| `GET /api/telemetry/compare` | `sessionKey`, `driver1`, `driver2`, `lap1`, `lap2` | 240-sample distance-aligned telemetry traces + delta-time curve. |
+| `GET /api/telemetry/stints` | `sessionKey` | Per-driver tire stints, clean lap averages, and linear degradation slopes (sec/lap). |
+| `GET /api/standings/:season` | `season` (`1950`–`2026`), `lite=1` (optional) | WDC, WCC, points progression, teammate H2H, and race results. |
+| `GET /api/calendar/:season` | `season` (`1950`–`2026`) | Full race calendar, session timestamps, race winners, and next-session countdown. |
+| `GET /api/circuits/:circuitId` | `circuitId` (e.g. `silverstone`, `monza`, `losail`, `madring`) | Circuit SVG path, length, lap count, key corners, and lap records (26 circuits). |
+
+## Keyboard Shortcuts (Web & Desktop)
+
+- `1`: Command Center (Live Timing Tower)
+- `2`: Telemetry Studio
+- `3`: Championship Hub
+- `4`: Schedule & Circuits
+- `Space`: Play / Pause lap-by-lap race replay (in Command Center)
+- `Escape`: Close modals
+
+## Architecture Summary
+
+- `packages/core`: Shared TypeScript domain models, `OpenF1Adapter`, `JolpicaAdapter`, `RateLimitedHttpClient`, `withCache` SWR + single-flight deduplication, 26-circuit catalog, What-If championship math, CSV/JSON exporters, and `ApexDataClient`.
+- `packages/ui`: Shared React 19 dark motorsport UI components (`TimingTowerView`, `TelemetryStudioView`, `StandingsHubView`, `CalendarExplorerView`, `DesktopDownloadModal`).
+- `apps/web`: Vite SPA + Cloudflare Workers Hono API + `LiveSessionHub` Durable Object SSE broadcaster.
+- `apps/desktop` & `crates/apex-storage`: Tauri v2 native desktop shell with `rusqlite` SQLite persistence, System Tray ticker, and native OS notifications.
