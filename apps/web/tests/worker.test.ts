@@ -125,7 +125,7 @@ describe('Cloudflare Worker Hono API routes', () => {
       ...env,
       ASSETS: {
         fetch: async () =>
-          new Response('<html><head><title>ApexTelemetry</title></head><body></body></html>', {
+          new Response('<html><head><title>KerbMetric</title></head><body></body></html>', {
             headers: { 'content-type': 'text/html; charset=utf-8' },
           }),
       } as unknown as Fetcher,

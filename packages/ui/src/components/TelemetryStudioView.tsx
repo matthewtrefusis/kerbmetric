@@ -144,7 +144,7 @@ export function TelemetryStudioView() {
     if (!comparison) return;
     const csv = telemetryComparisonToCsv(comparison);
     await platform.exportFile(
-      `apextelemetry-${comparison.driverA.driverCode}-vs-${comparison.driverB.driverCode}.csv`,
+      `kerbmetric-${comparison.driverA.driverCode}-vs-${comparison.driverB.driverCode}.csv`,
       csv,
       'text/csv;charset=utf-8'
     );
@@ -155,7 +155,7 @@ export function TelemetryStudioView() {
     if (!comparison) return;
     const json = telemetryComparisonToJson(comparison);
     await platform.exportFile(
-      `apextelemetry-${comparison.driverA.driverCode}-vs-${comparison.driverB.driverCode}.json`,
+      `kerbmetric-${comparison.driverA.driverCode}-vs-${comparison.driverB.driverCode}.json`,
       json,
       'application/json'
     );

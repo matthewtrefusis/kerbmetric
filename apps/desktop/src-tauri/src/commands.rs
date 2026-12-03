@@ -64,7 +64,7 @@ pub async fn send_native_alert(
     send_os_notification(&app, &title, &body)
 }
 
-/// Exports telemetry CSV or JSON directly into the user's Downloads/ApexTelemetry folder.
+/// Exports telemetry CSV or JSON directly into the user's Downloads/KerbMetric folder.
 #[tauri::command]
 pub async fn export_telemetry_file(
     app: AppHandle,
@@ -88,7 +88,7 @@ pub async fn export_telemetry_file(
         .or_else(|_| app.path().app_data_dir())
         .map_err(|e| e.to_string())?;
 
-    let export_dir = base_dir.join("ApexTelemetry");
+    let export_dir = base_dir.join("KerbMetric");
     std::fs::create_dir_all(&export_dir).map_err(|e| e.to_string())?;
     let target = export_dir.join(safe_name);
     std::fs::write(&target, content).map_err(|e| e.to_string())?;

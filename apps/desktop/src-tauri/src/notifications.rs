@@ -30,7 +30,7 @@ pub fn spawn_reminder_scheduler(app: AppHandle, store: Arc<SqliteTelemetryStore>
                         "{} starts in {} minutes!",
                         reminder.title, reminder.minutes_before
                     );
-                    let _ = send_os_notification(&app, "ApexTelemetry — Lights Out Soon", &body);
+                    let _ = send_os_notification(&app, "KerbMetric — Lights Out Soon", &body);
                     let _ = store.mark_reminder_fired(&reminder.id);
                 }
             }

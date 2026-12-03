@@ -1,4 +1,4 @@
-# ApexTelemetry — Robots & AI Crawler Policy
+# KerbMetric — Robots & AI Crawler Policy
 # Explicitly welcomes both traditional search engines and AI search/answer crawlers.
 
 User-agent: *

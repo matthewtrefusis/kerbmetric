@@ -108,7 +108,7 @@ export function createWorkerApp() {
 
   app.get('/api/health', (c) => {
     return c.json({
-      service: 'ApexTelemetry Edge Worker',
+      service: 'KerbMetric Edge Worker',
       status: 'ok',
       environment: c.env?.ENVIRONMENT ?? 'development',
       bindings: {
@@ -432,7 +432,7 @@ export function createWorkerApp() {
   // Edge SPA fallback with dynamic per-view SEO, OpenGraph, and Twitter Card metadata
   app.get('*', async (c) => {
     if (!c.env?.ASSETS) {
-      return c.text('ApexTelemetry API Worker running. Build frontend assets for SPA serving.', 200);
+      return c.text('KerbMetric API Worker running. Build frontend assets for SPA serving.', 200);
     }
 
     const assetResponse = await c.env.ASSETS.fetch(c.req.raw);
@@ -444,7 +444,7 @@ export function createWorkerApp() {
       (view === 'telemetry' || view === 'standings' || view === 'calendar' || view === 'live')
     ) {
       const origin = new URL(c.req.url).origin;
-      let title = 'ApexTelemetry — Formula 1 Live Timing, Telemetry & Championship Suite';
+      let title = 'KerbMetric — Formula 1 Live Timing, Telemetry & Championship Suite';
       let desc =
         'Interactive Formula 1 pit-wall tracking suite with live timing tower, telemetry lap comparison, tire degradation curves, and 1950–2026 championship archive.';
       let canonical = `${origin}/?view=${view}`;
@@ -453,20 +453,20 @@ export function createWorkerApp() {
         const d1 = c.req.query('d1');
         const d2 = c.req.query('d2');
         if (d1 && d2 && d1 !== '0' && d2 !== '0') {
-          title = `ApexTelemetry — Driver #${d1} vs #${d2} Telemetry Comparison`;
+          title = `KerbMetric — Driver #${d1} vs #${d2} Telemetry Comparison`;
           desc = `Interactive Formula 1 speed trace, delta-time curve, throttle/brake, gear, DRS, and tire stint comparison for cars #${d1} and #${d2}.`;
         } else {
-          title = 'ApexTelemetry — F1 Telemetry Studio & Lap Comparison';
+          title = 'KerbMetric — F1 Telemetry Studio & Lap Comparison';
           desc = 'Compare Formula 1 driver speed traces, delta-time curves, braking zones, circuit dominance heatmaps, and tire degradation slopes.';
         }
       } else if (view === 'standings') {
-        title = 'ApexTelemetry — Formula 1 Championship Hub (1950–2026 WDC & WCC)';
+        title = 'KerbMetric — Formula 1 Championship Hub (1950–2026 WDC & WCC)';
         desc = 'Explore all 77 Formula 1 seasons (1950–2026) with WDC & WCC tables, teammate head-to-head matrices, race classifications, and a What-If title simulator.';
       } else if (view === 'calendar') {
-        title = 'ApexTelemetry — Formula 1 Race Schedule & 26-Circuit Explorer';
+        title = 'KerbMetric — Formula 1 Race Schedule & 26-Circuit Explorer';
         desc = 'Browse Formula 1 Grand Prix calendars from 1950 to 2026 with live session countdowns, local/UTC timetables, and detailed SVG circuit profiles.';
       } else if (view === 'live') {
-        title = 'ApexTelemetry — Formula 1 Command Center & Live Timing Tower';
+        title = 'KerbMetric — Formula 1 Command Center & Live Timing Tower';
         desc = 'Real-time and replay Formula 1 timing tower with sector splits, mini-sectors, live track map, track weather telemetry, and Tyre Strategy Gantt.';
       }
 

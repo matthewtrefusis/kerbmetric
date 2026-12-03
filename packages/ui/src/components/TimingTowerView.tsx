@@ -253,7 +253,7 @@ export function TimingTowerView() {
     ) {
       platform
         .notify(
-          `ApexTelemetry — ${flagLabel(snapshot.trackStatus)}`,
+          `KerbMetric — ${flagLabel(snapshot.trackStatus)}`,
           `${snapshot.session.sessionName} · Lap ${snapshot.currentLap}/${snapshot.totalLaps}`
         )
         .catch(() => {});
@@ -313,7 +313,7 @@ export function TimingTowerView() {
     if (!snapshot) return;
     const csv = timingTowerToCsv(snapshot.timingTower);
     await platform.exportFile(
-      `apextelemetry-timing-lap${snapshot.currentLap}.csv`,
+      `kerbmetric-timing-lap${snapshot.currentLap}.csv`,
       csv,
       'text/csv;charset=utf-8'
     );

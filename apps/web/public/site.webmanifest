@@ -1,6 +1,6 @@
 {
-  "name": "ApexTelemetry — Formula 1 Pit-Wall Suite",
-  "short_name": "ApexTelemetry",
+  "name": "KerbMetric — Formula 1 Pit-Wall Suite",
+  "short_name": "KerbMetric",
   "description": "Cross-platform Formula 1 live timing tower, telemetry lap comparison studio, tire degradation analytics, 1950–2026 championship hub, and circuit explorer.",
   "start_url": "/",
   "scope": "/",

@@ -1,8 +1,8 @@
-# ApexTelemetry
+# KerbMetric
 
 > Cross-platform Formula 1 pit-wall tracking suite deployed on Cloudflare Workers (Edge Web App) and Tauri v2 (native Windows, macOS, and Linux Desktop App) with live/replay timing towers, car-to-car telemetry lap comparison, tire degradation analytics, 1950–2026 championship standings & What-If simulator, and a 26-circuit explorer.
 
-ApexTelemetry combines real-time/historical Grand Prix telemetry from OpenF1 (2023–2026) with complete World Championship history from Jolpica-F1 (1950–2026, all 77 F1 seasons) behind a multi-tier Cloudflare Edge cache (Edge Cache API, Isolate L1, KV, D1, and Durable Objects SSE fan-out).
+KerbMetric combines real-time/historical Grand Prix telemetry from OpenF1 (2023–2026) with complete World Championship history from Jolpica-F1 (1950–2026, all 77 F1 seasons) behind a multi-tier Cloudflare Edge cache (Edge Cache API, Isolate L1, KV, D1, and Durable Objects SSE fan-out).
 
 ## Core Views
 

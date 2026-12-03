@@ -106,7 +106,7 @@ export function DesktopDownloadModal({
         <div className="panel-header" style={{ padding: '14px 18px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div className="apex-logo-mark" style={{ width: 26, height: 26, fontSize: 12 }}>
-              AT
+              KM
             </div>
             <div>
               <h2
@@ -114,7 +114,7 @@ export function DesktopDownloadModal({
                 className="display-font"
                 style={{ margin: 0, fontSize: 16, fontWeight: 700, letterSpacing: '0.04em' }}
               >
-                DOWNLOAD APEXTELEMETRY DESKTOP
+                DOWNLOAD KERBMETRIC DESKTOP
               </h2>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 Native Tauri v2 Pit-Wall App · Rust + SQLite
@@ -153,7 +153,7 @@ export function DesktopDownloadModal({
                 RECOMMENDED FOR YOUR SYSTEM · {recommended.name.toUpperCase()}
               </div>
               <div className="display-font" style={{ fontSize: 16, fontWeight: 700, marginTop: 2 }}>
-                ApexTelemetry Desktop ({recommended.formats})
+                KerbMetric Desktop ({recommended.formats})
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
                 {recommended.arch} · {recommended.notes}
@@ -250,7 +250,7 @@ export function DesktopDownloadModal({
               <div>
                 <div style={{ fontSize: 11.5, fontWeight: 600 }}>Direct Exports</div>
                 <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                  Saves CSV &amp; JSON traces straight to Downloads/ApexTelemetry
+                  Saves CSV &amp; JSON traces straight to Downloads/KerbMetric
                 </div>
               </div>
             </div>

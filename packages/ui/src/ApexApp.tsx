@@ -21,10 +21,10 @@ function ApexShell() {
 
   useEffect(() => {
     const viewTitles: Record<AppView, string> = {
-      live: 'ApexTelemetry — Command Center & Live F1 Timing Tower',
-      telemetry: 'ApexTelemetry — F1 Telemetry Studio & Lap Comparison',
-      standings: 'ApexTelemetry — F1 Championship Hub (1950–2026)',
-      calendar: 'ApexTelemetry — F1 Schedule & 26-Circuit Explorer',
+      live: 'KerbMetric — Command Center & Live F1 Timing Tower',
+      telemetry: 'KerbMetric — F1 Telemetry Studio & Lap Comparison',
+      standings: 'KerbMetric — F1 Championship Hub (1950–2026)',
+      calendar: 'KerbMetric — F1 Schedule & 26-Circuit Explorer',
     };
     document.title = viewTitles[activeView];
   }, [activeView]);
@@ -47,9 +47,9 @@ function ApexShell() {
     <div className="apex-shell">
       <header className="apex-topbar">
         <div className="apex-brand">
-          <div className="apex-logo-mark">AT</div>
+          <div className="apex-logo-mark">KM</div>
           <div>
-            <h1 className="apex-brand-title">ApexTelemetry</h1>
+            <h1 className="apex-brand-title">KerbMetric</h1>
             <div className="apex-brand-sub">Formula 1 Pit-Wall Suite</div>
           </div>
         </div>
@@ -83,7 +83,7 @@ function ApexShell() {
               type="button"
               className="btn btn-sm btn-primary"
               onClick={() => setDownloadModalOpen(true)}
-              title="Download native ApexTelemetry Desktop app (Windows, macOS, Linux)"
+              title="Download native KerbMetric Desktop app (Windows, macOS, Linux)"
             >
               <Download size={12} />
               Desktop App
