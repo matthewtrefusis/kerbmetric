@@ -1,10 +1,10 @@
-name = "apex-telemetry-web"
+name = "kerbmetric"
 main = "src/worker/index.ts"
 compatibility_date = "2025-07-18"
 compatibility_flags = ["nodejs_compat"]
 
 # Production Worker (attach your custom .com domain below or in Cloudflare Dashboard
-# -> Workers & Pages -> apex-telemetry-web -> Settings -> Domains & Routes -> Add Custom Domain)
+# -> Workers & Pages -> kerbmetric -> Settings -> Domains & Routes -> Add Custom Domain)
 # Example:
 # routes = [
 #   { pattern = "kerbmetric.com", custom_domain = true },

@@ -1,11 +1,11 @@
-# ApexTelemetry
+# KerbMetric
 
 Cross-platform Formula 1 live timing, telemetry comparison, championship hub, and circuit explorer built to deploy both to **Cloudflare Workers** (Hono + KV + D1 + Durable Objects) and as a native desktop application with **Tauri v2** (Rust + SQLite + System Tray + OS Notifications).
 
 ## Monorepo Architecture
 
 ```text
-apex-telemetry/
+kerbmetric/
 ├── packages/
 │   ├── core/          # Shared TS F1 domain models, OpenF1 & Jolpica adapters, caching policies, What-If math, replay engine
 │   └── ui/            # Shared React 19 + dark motorsport pit-wall UI (Timing Tower, 60fps Canvas Telemetry, Standings, Calendar)

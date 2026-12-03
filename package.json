@@ -1,8 +1,8 @@
 {
-  "name": "apex-telemetry-monorepo",
+  "name": "kerbmetric-monorepo",
   "version": "1.0.0",
   "private": true,
-  "description": "ApexTelemetry — Cross-platform Formula 1 live timing, telemetry comparison, championship hub, and circuit explorer on Cloudflare Workers and Tauri v2",
+  "description": "KerbMetric — Cross-platform Formula 1 live timing, telemetry comparison, championship hub, and circuit explorer on Cloudflare Workers and Tauri v2",
   "packageManager": "pnpm@10.0.0",
   "engines": {
     "node": ">=20.0.0"

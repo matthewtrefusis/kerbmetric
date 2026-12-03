@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 
-const REPO_URL = 'https://github.com/matthewtrefusis/apex-telemetry';
+const REPO_URL = 'https://github.com/matthewtrefusis/kerbmetric';
 const RELEASES_LATEST_URL = `${REPO_URL}/releases/latest`;
 const RELEASES_ALL_URL = `${REPO_URL}/releases`;
 
@@ -58,7 +58,7 @@ const PLATFORM_CARDS: Array<{
 ];
 
 const BUILD_COMMAND = `git clone ${REPO_URL}.git
-cd apex-telemetry
+cd kerbmetric
 pnpm install && pnpm build && pnpm build:desktop`;
 
 export function DesktopDownloadModal({
