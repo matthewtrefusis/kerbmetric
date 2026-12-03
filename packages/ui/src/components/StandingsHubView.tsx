@@ -8,6 +8,7 @@ import {
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
 import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
+import { SeasonPicker } from './SeasonPicker.js';
 
 export function StandingsHubView() {
   const { client, startLoading } = useApex();
@@ -117,16 +118,12 @@ export function StandingsHubView() {
             CHAMPIONSHIP HUB
           </span>
 
-          <select
+          <SeasonPicker
             id="standings-season-select"
-            className="select-input mono"
-            value={season}
-            onChange={(e) => setSeason(Number(e.target.value))}
-          >
-            <option value={2026}>2026 Season</option>
-            <option value={2025}>2025 Season</option>
-            <option value={2024}>2024 Season</option>
-          </select>
+            season={season}
+            onChange={setSeason}
+            suffix="Season"
+          />
 
           {standings && (
             <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
@@ -460,6 +457,13 @@ export function StandingsHubView() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            ) : standings.constructors.length === 0 ? (
+              <div className="panel-body" style={{ color: 'var(--text-secondary)', padding: 28, textAlign: 'center' }}>
+                <strong className="display-font" style={{ color: 'var(--text-primary)', display: 'block', marginBottom: 6 }}>
+                  No Constructors’ Championship in {season}
+                </strong>
+                The Formula 1 World Constructors’ Championship was first awarded in 1958. Switch to <strong>WDC Drivers</strong> to view the {season} championship standings.
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>

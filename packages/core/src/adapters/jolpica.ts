@@ -13,7 +13,16 @@ import type {
 
 export const JOLPICA_BASE_URL = 'https://api.jolpi.ca/ergast/f1';
 
+export const F1_FIRST_SEASON = 1950;
+export const F1_LATEST_SEASON = 2026;
+export const ALL_F1_SEASONS: readonly number[] = Array.from(
+  { length: F1_LATEST_SEASON - F1_FIRST_SEASON + 1 },
+  (_, idx) => F1_LATEST_SEASON - idx
+);
+export const OPENF1_SEASONS: readonly number[] = [2026, 2025, 2024, 2023];
+
 export const CONSTRUCTOR_COLORS: Record<string, string> = {
+  // Modern 2024-2026 grid
   mclaren: '#FF8000',
   ferrari: '#E8002D',
   red_bull: '#3671C6',
@@ -26,10 +35,79 @@ export const CONSTRUCTOR_COLORS: Record<string, string> = {
   audi: '#F50537',
   haas: '#B6BABD',
   cadillac: '#C5A059',
+  // Recent & Classic F1 Constructors (1950–2023)
+  alphatauri: '#4E7C9B',
+  toro_rosso: '#469BFF',
+  alfa: '#C92D4B',
+  alfa_romeo: '#C92D4B',
+  racing_point: '#F596C8',
+  force_india: '#F596C8',
+  renault: '#FFF500',
+  lotus_f1: '#FFB800',
+  team_lotus: '#006F3C',
+  lotus: '#006F3C',
+  brawn: '#B8FF00',
+  bar: '#E2E8F0',
+  honda: '#E60012',
+  toyota: '#EB0A1E',
+  bmw_sauber: '#1E5BC6',
+  jordan: '#FACC15',
+  benetton: '#00A8E8',
+  tyrrell: '#0033A0',
+  brabham: '#1D4ED8',
+  ligier: '#2563EB',
+  matra: '#38BDF8',
+  cooper: '#15803D',
+  brm: '#065F46',
+  vanwall: '#16A34A',
+  maserati: '#DC2626',
+  stewart: '#F1F5F9',
+  jaguar: '#047857',
+  prost: '#1D4ED8',
+  arrows: '#F97316',
+  minardi: '#64748B',
+  manor: '#EF4444',
+  marussia: '#DC2626',
+  caterham: '#16A34A',
+  hrt: '#A16207',
+  virgin: '#BE123C',
+  super_aguri: '#F87171',
+  spyker: '#EA580C',
+  midland: '#991B1B',
+  march: '#EA580C',
+  wolf: '#D97706',
+  hesketh: '#E2E8F0',
+  shadow: '#94A3B8',
+  larrousse: '#0EA5E9',
+  footwork: '#F97316',
+  gordini: '#3B82F6',
+  lancia: '#991B1B',
+  porsche: '#CBD5E1',
 };
 
+const FALLBACK_PALETTE = [
+  '#38BDF8', '#F59E0B', '#34D399', '#FB7185', '#60A5FA',
+  '#FBBF24', '#2DD4BF', '#F97316', '#A3E635', '#E879F9',
+];
+
 export function getConstructorColor(constructorId: string): string {
-  return CONSTRUCTOR_COLORS[constructorId.toLowerCase()] ?? '#94A3B8';
+  const key = constructorId.toLowerCase();
+  if (CONSTRUCTOR_COLORS[key]) return CONSTRUCTOR_COLORS[key]!;
+  // Deterministic color hash for rare historical privateers
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return FALLBACK_PALETTE[hash % FALLBACK_PALETTE.length]!;
+}
+
+function makeDriverCode(code: string | undefined, familyName: string): string {
+  if (code && code.trim().length > 0) return code.trim().toUpperCase();
+  const ascii = familyName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z]/g, '');
+  return (ascii.slice(0, 3) || 'DRV').toUpperCase();
 }
 
 // --- Raw Jolpica (Ergast-compatible) DTOs ---
@@ -81,7 +159,8 @@ export interface JolpicaRaceRaw {
 }
 
 export interface JolpicaDriverStandingRaw {
-  position: string;
+  position?: string;
+  positionText?: string;
   points: string;
   wins: string;
   Driver: {
@@ -99,7 +178,8 @@ export interface JolpicaDriverStandingRaw {
 }
 
 export interface JolpicaConstructorStandingRaw {
-  position: string;
+  position?: string;
+  positionText?: string;
   points: string;
   wins: string;
   Constructor: {
@@ -232,13 +312,15 @@ export function parseJolpicaSchedule(
 }
 
 export function parseJolpicaDriverStandings(raw: JolpicaDriverStandingRaw[]): DriverStanding[] {
-  return raw.map((d) => {
+  return raw.map((d, idx) => {
     const constructor = d.Constructors[d.Constructors.length - 1];
     const constructorId = constructor?.constructorId ?? 'unknown';
+    const parsedPos = d.position ? Number(d.position) : NaN;
+    const position = Number.isFinite(parsedPos) && parsedPos > 0 ? parsedPos : idx + 1;
     return {
-      position: Number(d.position),
+      position,
       driverId: d.Driver.driverId,
-      code: d.Driver.code ?? d.Driver.familyName.slice(0, 3).toUpperCase(),
+      code: makeDriverCode(d.Driver.code, d.Driver.familyName),
       driverNumber: Number(d.Driver.permanentNumber ?? 0),
       firstName: d.Driver.givenName,
       lastName: d.Driver.familyName,
@@ -246,11 +328,11 @@ export function parseJolpicaDriverStandings(raw: JolpicaDriverStandingRaw[]): Dr
       constructorId,
       constructorName: constructor?.name ?? 'Unknown',
       teamColor: getConstructorColor(constructorId),
-      points: Number(d.points),
-      wins: Number(d.wins),
-      podiums: Number(d.wins), // Enriched when full results are fetched
+      points: Number(d.points) || 0,
+      wins: Number(d.wins) || 0,
+      podiums: Number(d.wins) || 0, // Enriched when full results are fetched
       dnfs: 0,
-      avgFinish: Number(d.position),
+      avgFinish: position,
     };
   });
 }
@@ -258,16 +340,20 @@ export function parseJolpicaDriverStandings(raw: JolpicaDriverStandingRaw[]): Dr
 export function parseJolpicaConstructorStandings(
   raw: JolpicaConstructorStandingRaw[]
 ): ConstructorStanding[] {
-  return raw.map((c) => ({
-    position: Number(c.position),
-    constructorId: c.Constructor.constructorId,
-    name: c.Constructor.name,
-    nationality: c.Constructor.nationality,
-    color: getConstructorColor(c.Constructor.constructorId),
-    points: Number(c.points),
-    wins: Number(c.wins),
-    podiums: Number(c.wins),
-  }));
+  return raw.map((c, idx) => {
+    const parsedPos = c.position ? Number(c.position) : NaN;
+    const position = Number.isFinite(parsedPos) && parsedPos > 0 ? parsedPos : idx + 1;
+    return {
+      position,
+      constructorId: c.Constructor.constructorId,
+      name: c.Constructor.name,
+      nationality: c.Constructor.nationality,
+      color: getConstructorColor(c.Constructor.constructorId),
+      points: Number(c.points) || 0,
+      wins: Number(c.wins) || 0,
+      podiums: Number(c.wins) || 0,
+    };
+  });
 }
 
 export function buildChampionshipProgression(
@@ -520,19 +606,21 @@ export class JolpicaAdapter {
               StandingsLists: Array<{ round: string; DriverStandings: JolpicaDriverStandingRaw[] }>;
             };
           }>
-        >(`${this.baseUrl}/${season}/driverStandings.json`)
+        >(`${this.baseUrl}/${season}/driverStandings.json?limit=100`)
       ),
       withCache(this.cache, `jolpica:wcc:${season}`, tier, () =>
-        this.http.getJson<
-          MRDataResponse<{
-            StandingsTable: {
-              StandingsLists: Array<{
-                round: string;
-                ConstructorStandings: JolpicaConstructorStandingRaw[];
-              }>;
-            };
-          }>
-        >(`${this.baseUrl}/${season}/constructorStandings.json`)
+        this.http
+          .getJson<
+            MRDataResponse<{
+              StandingsTable: {
+                StandingsLists: Array<{
+                  round: string;
+                  ConstructorStandings: JolpicaConstructorStandingRaw[];
+                }>;
+              };
+            }>
+          >(`${this.baseUrl}/${season}/constructorStandings.json?limit=50`)
+          .catch(() => ({ MRData: { StandingsTable: { StandingsLists: [] } } }))
       ),
       this.getCalendar(season),
       this.fetchAllSeasonResults(season),

@@ -14,3 +14,4 @@ export { StandingsHubView } from './components/StandingsHubView.js';
 export { CalendarExplorerView } from './components/CalendarExplorerView.js';
 export { VirtualList } from './components/VirtualTable.js';
 export { PanelLoadingOverlay, TableSkeleton } from './components/LoadingState.js';
+export { SeasonPicker } from './components/SeasonPicker.js';

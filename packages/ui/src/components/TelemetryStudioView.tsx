@@ -12,6 +12,7 @@ import {
   formatDelta,
   formatLapTime,
   formatSectorTime,
+  OPENF1_SEASONS,
   telemetryComparisonToCsv,
   telemetryComparisonToJson,
   type SessionInfo,
@@ -36,6 +37,7 @@ const COMPOUND_COLORS: Record<TireCompound, string> = {
 export function TelemetryStudioView() {
   const { client, platform, telemetryParams, openTelemetryComparison, buildShareUrl, showToast, startLoading } = useApex();
 
+  const [sessionYear, setSessionYear] = useState<number>(2026);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [comparison, setComparison] = useState<TelemetryComparisonResponse | null>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(true);
@@ -46,13 +48,19 @@ export function TelemetryStudioView() {
 
   useEffect(() => {
     let active = true;
-    client.getSessions().then((list) => {
-      if (active) setSessions(list);
-    });
+    const stop = startLoading(`Loading ${sessionYear} telemetry sessions…`);
+    client
+      .getSessions(sessionYear)
+      .then((list) => {
+        if (!active) return;
+        setSessions(list);
+      })
+      .finally(() => stop());
     return () => {
       active = false;
+      stop();
     };
-  }, [client]);
+  }, [client, sessionYear, startLoading]);
 
   useEffect(() => {
     let active = true;
@@ -170,6 +178,34 @@ export function TelemetryStudioView() {
           <span className="display-font" style={{ fontWeight: 700, fontSize: 13 }}>
             TELEMETRY STUDIO
           </span>
+
+          <select
+            id="telemetry-year-select"
+            aria-label="OpenF1 Telemetry Year"
+            className="select-input mono"
+            value={sessionYear}
+            onChange={(e) => {
+              const nextYear = Number(e.target.value);
+              setSessionYear(nextYear);
+              client.getSessions(nextYear).then((list) => {
+                if (list.length > 0) {
+                  openTelemetryComparison({
+                    sessionKey: list[0]!.sessionKey,
+                    driver1: 0,
+                    driver2: 0,
+                    lap1: undefined,
+                    lap2: undefined,
+                  });
+                }
+              });
+            }}
+          >
+            {OPENF1_SEASONS.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
 
           {sessions.length > 0 && (
             <select

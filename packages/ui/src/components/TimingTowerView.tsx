@@ -15,6 +15,7 @@ import {
 import {
   formatLapTime,
   formatSectorTime,
+  OPENF1_SEASONS,
   timingTowerToCsv,
   type LiveSessionSnapshot,
   type RaceControlMessage,
@@ -52,6 +53,7 @@ function flagLabel(status: LiveSessionSnapshot['trackStatus']): string {
 export function TimingTowerView() {
   const { client, platform, openTelemetryComparison, preferences, showToast, startLoading } = useApex();
 
+  const [sessionYear, setSessionYear] = useState<number>(2026);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [selectedSessionKey, setSelectedSessionKey] = useState<number | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<LiveSessionSnapshot | null>(null);
@@ -67,18 +69,15 @@ export function TimingTowerView() {
 
   useEffect(() => {
     let active = true;
-    const stop = startLoading('Loading 2026 sessions…');
+    const stop = startLoading(`Loading ${sessionYear} sessions…`);
     client
-      .getSessions()
+      .getSessions(sessionYear)
       .then((list) => {
         if (!active) return;
         setSessions(list);
         if (list.length > 0) {
-          setSelectedSessionKey((prev) =>
-            prev !== undefined && list.some((s) => s.sessionKey === prev)
-              ? prev
-              : list[0]!.sessionKey
-          );
+          setSelectedSessionKey(list[0]!.sessionKey);
+          setScrubLap(undefined);
         }
       })
       .finally(() => stop());
@@ -86,7 +85,7 @@ export function TimingTowerView() {
       active = false;
       stop();
     };
-  }, [client, startLoading]);
+  }, [client, sessionYear, startLoading]);
 
   // Fetch snapshot whenever session or scrubLap changes
   useEffect(() => {
@@ -228,6 +227,24 @@ export function TimingTowerView() {
                 ? 'REPLAY SIMULATION'
                 : 'RECENT SESSION'}
           </span>
+
+          <select
+            id="timing-year-selector"
+            aria-label="OpenF1 Season Year"
+            className="select-input mono"
+            value={sessionYear}
+            onChange={(e) => {
+              setIsPlaying(false);
+              setScrubLap(undefined);
+              setSessionYear(Number(e.target.value));
+            }}
+          >
+            {OPENF1_SEASONS.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
 
           <select
             id="session-selector"

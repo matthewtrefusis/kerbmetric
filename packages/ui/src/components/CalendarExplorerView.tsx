@@ -8,6 +8,7 @@ import {
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
 import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
+import { SeasonPicker } from './SeasonPicker.js';
 
 function formatSessionTime(iso: string, mode: 'local' | 'utc' | 'track'): string {
   const date = new Date(iso);
@@ -106,8 +107,8 @@ export function CalendarExplorerView() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Live Countdown Hero */}
-      {calendar?.nextSession && countdown && (
+      {/* Live Countdown Hero (Current Season) or Historical Season Archive Banner */}
+      {calendar?.nextSession && countdown ? (
         <div className="countdown-hero">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -141,7 +142,24 @@ export function CalendarExplorerView() {
             ))}
           </div>
         </div>
-      )}
+      ) : calendar ? (
+        <div className="countdown-hero">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <span className="status-chip status-cached">HISTORICAL ARCHIVE · {season}</span>
+              <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                {calendar.races.length} GRANDS PRIX COMPLETED
+              </span>
+            </div>
+            <h2 className="display-font" style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
+              {season} Formula 1 World Championship Calendar
+            </h2>
+            <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 3 }}>
+              {calendar.races[0]?.date ?? ''} → {calendar.races[calendar.races.length - 1]?.date ?? ''} · Click any round to inspect circuit profile & winner
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Controls */}
       <div className="telemetry-toolbar">
@@ -150,15 +168,12 @@ export function CalendarExplorerView() {
           <span className="display-font" style={{ fontWeight: 700, fontSize: 13 }}>
             SEASON CALENDAR & CIRCUIT EXPLORER
           </span>
-          <select
-            className="select-input mono"
-            value={season}
-            onChange={(e) => setSeason(Number(e.target.value))}
-          >
-            <option value={2026}>2026 Calendar</option>
-            <option value={2025}>2025 Calendar</option>
-            <option value={2024}>2024 Calendar</option>
-          </select>
+          <SeasonPicker
+            id="calendar-season-select"
+            season={season}
+            onChange={setSeason}
+            suffix="Calendar"
+          />
         </div>
 
         <div className="telemetry-controls-group">

@@ -64,7 +64,7 @@ export function createWorkerApp() {
 
         if (started.length > 0) {
           c.header('Cache-Control', 'public, max-age=300');
-          return c.json([...started.slice(0, 36), ...REPLAY_SESSIONS]);
+          return c.json([...started.slice(0, 80), ...REPLAY_SESSIONS]);
         }
       } catch {
         // Fallback to replay sessions
