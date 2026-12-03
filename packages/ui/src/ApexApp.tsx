@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, Calendar, Cpu, Database, SlidersHorizontal, Trophy } from 'lucide-react';
+import { Activity, Calendar, Cpu, Database, Loader2, SlidersHorizontal, Trophy } from 'lucide-react';
 import type { ApexDataClient } from '@apextelemetry/core';
 import { ApexProvider, type AppView, type PlatformBridge, useApex } from './context/ApexContext.js';
 import { TimingTowerView } from './components/TimingTowerView.js';
@@ -15,7 +15,7 @@ const NAV_ITEMS: Array<{ id: AppView; label: string; icon: React.ComponentType<{
 ];
 
 function ApexShell() {
-  const { activeView, setActiveView, platform, cacheStats, toast } = useApex();
+  const { activeView, setActiveView, platform, cacheStats, toast, activeLoadingLabel } = useApex();
 
   return (
     <div className="apex-shell">
@@ -44,6 +44,12 @@ function ApexShell() {
         </nav>
 
         <div className="apex-topbar-meta">
+          {activeLoadingLabel && (
+            <span className="apex-loading-pill" role="status" aria-live="polite">
+              <Loader2 size={12} className="apex-spin" />
+              {activeLoadingLabel}
+            </span>
+          )}
           <span className="apex-platform-tag" title="Active runtime target">
             <Cpu size={12} color="#E10600" />
             {platform.label}
@@ -56,6 +62,12 @@ function ApexShell() {
           )}
         </div>
       </header>
+
+      {activeLoadingLabel && (
+        <div className="apex-top-progress" aria-hidden="true">
+          <div className="apex-top-progress-bar" />
+        </div>
+      )}
 
       <main className="apex-main">
         {activeView === 'live' && <TimingTowerView />}

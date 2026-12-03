@@ -7,6 +7,7 @@ import {
   type RaceWeekend,
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
+import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
 
 function formatSessionTime(iso: string, mode: 'local' | 'utc' | 'track'): string {
   const date = new Date(iso);
@@ -17,9 +18,10 @@ function formatSessionTime(iso: string, mode: 'local' | 'utc' | 'track'): string
 }
 
 export function CalendarExplorerView() {
-  const { client, platform, preferences, updatePreferences, showToast } = useApex();
+  const { client, platform, preferences, updatePreferences, showToast, startLoading } = useApex();
   const [season, setSeason] = useState<number>(2026);
   const [calendar, setCalendar] = useState<CalendarResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
   const [selectedRace, setSelectedRace] = useState<RaceWeekend | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -30,20 +32,30 @@ export function CalendarExplorerView() {
 
   useEffect(() => {
     let active = true;
-    client.getCalendar(season).then((data) => {
-      if (!active) return;
-      setCalendar(data);
-      const nextRound = data.nextSession?.round;
-      const picked =
-        data.races.find((r) => r.round === nextRound) ??
-        data.races[data.races.length - 1] ??
-        null;
-      setSelectedRace(picked);
-    });
+    setLoading(true);
+    const stop = startLoading(`Loading ${season} calendar…`);
+    client
+      .getCalendar(season)
+      .then((data) => {
+        if (!active) return;
+        setCalendar(data);
+        setLoading(false);
+        const nextRound = data.nextSession?.round;
+        const picked =
+          data.races.find((r) => r.round === nextRound) ??
+          data.races[data.races.length - 1] ??
+          null;
+        setSelectedRace(picked);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      })
+      .finally(() => stop());
     return () => {
       active = false;
+      stop();
     };
-  }, [client, season]);
+  }, [client, season, startLoading]);
 
   const circuitMeta: CircuitMetadata | null = useMemo(() => {
     if (!selectedRace) return null;
@@ -168,12 +180,25 @@ export function CalendarExplorerView() {
 
       <div className="split-grid">
         {/* Left: Full Season Calendar */}
-        <section className="panel">
+        <section className="panel panel-loadable">
           <div className="panel-header">
             <h2 className="panel-title">Grand Prix Schedule ({calendar?.races.length ?? 0} Rounds)</h2>
           </div>
-          <div style={{ maxHeight: 620, overflowY: 'auto' }}>
-            <table className="data-table">
+          {loading && !calendar ? (
+            <TableSkeleton
+              rows={12}
+              label={`Loading ${season} Race Calendar`}
+              sublabel="Fetching session timetables & Grand Prix winners from Jolpica-F1…"
+            />
+          ) : (
+            <div className="panel-loadable" style={{ maxHeight: 620, overflowY: 'auto' }}>
+              {loading && (
+                <PanelLoadingOverlay
+                  label={`Loading ${season} Calendar…`}
+                  sublabel="Fetching schedule & winners"
+                />
+              )}
+              <table className="data-table">
               <thead>
                 <tr>
                   <th>RND</th>
@@ -228,6 +253,7 @@ export function CalendarExplorerView() {
               </tbody>
             </table>
           </div>
+          )}
         </section>
 
         {/* Right: Circuit Layout, Technical Profile & Session Times */}

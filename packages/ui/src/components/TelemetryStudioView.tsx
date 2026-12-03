@@ -20,6 +20,7 @@ import {
   type TireCompound,
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
+import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
 import { TelemetryCanvas } from './TelemetryCanvas.js';
 import { VirtualList } from './VirtualTable.js';
 
@@ -33,12 +34,13 @@ const COMPOUND_COLORS: Record<TireCompound, string> = {
 };
 
 export function TelemetryStudioView() {
-  const { client, platform, telemetryParams, openTelemetryComparison, buildShareUrl, showToast } = useApex();
+  const { client, platform, telemetryParams, openTelemetryComparison, buildShareUrl, showToast, startLoading } = useApex();
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [comparison, setComparison] = useState<TelemetryComparisonResponse | null>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(true);
   const [stintsData, setStintsData] = useState<StintAnalysisResponse | null>(null);
+  const [loadingStints, setLoadingStints] = useState(true);
   const [hideOutliers, setHideOutliers] = useState(true);
   const [stintDriverFilter, setStintDriverFilter] = useState<'COMPARED' | 'ALL'>('COMPARED');
 
@@ -55,6 +57,7 @@ export function TelemetryStudioView() {
   useEffect(() => {
     let active = true;
     setLoadingTelemetry(true);
+    const stop = startLoading('Fetching OpenF1 car telemetry…');
     client
       .getTelemetryComparison(telemetryParams)
       .then((res) => {
@@ -64,11 +67,13 @@ export function TelemetryStudioView() {
       })
       .catch(() => {
         if (active) setLoadingTelemetry(false);
-      });
+      })
+      .finally(() => stop());
     return () => {
       active = false;
+      stop();
     };
-  }, [client, telemetryParams]);
+  }, [client, telemetryParams, startLoading]);
 
   const activeSessionKey = comparison?.sessionKey ?? telemetryParams.sessionKey;
   const activeDriver1 = comparison?.driverA.driverNumber ?? telemetryParams.driver1;
@@ -78,13 +83,24 @@ export function TelemetryStudioView() {
 
   useEffect(() => {
     let active = true;
-    client.getStintAnalysis(telemetryParams.sessionKey).then((res) => {
-      if (active) setStintsData(res);
-    });
+    setLoadingStints(true);
+    const stop = startLoading('Analyzing tire stints & laps…');
+    client
+      .getStintAnalysis(telemetryParams.sessionKey)
+      .then((res) => {
+        if (!active) return;
+        setStintsData(res);
+        setLoadingStints(false);
+      })
+      .catch(() => {
+        if (active) setLoadingStints(false);
+      })
+      .finally(() => stop());
     return () => {
       active = false;
+      stop();
     };
-  }, [client, telemetryParams.sessionKey]);
+  }, [client, telemetryParams.sessionKey, startLoading]);
 
   const handleCopyDeepLink = async () => {
     const url = buildShareUrl('telemetry');
@@ -363,28 +379,44 @@ export function TelemetryStudioView() {
       )}
 
       {/* Synchronized Multi-Channel Telemetry Canvas */}
-      <section className="panel">
+      <section className="panel panel-loadable">
         <div className="panel-header">
           <h2 className="panel-title">
             <Layers size={15} color="#38BDF8" />
             Synchronized Car Telemetry Traces
           </h2>
           <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            {comparison?.sessionName ?? 'Loading session…'}
+            {comparison?.sessionName ?? 'Fetching session telemetry…'}
           </span>
         </div>
         {comparison ? (
-          <TelemetryCanvas comparison={comparison} />
-        ) : (
-          <div style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
-            Loading telemetry samples…
+          <div className="panel-loadable">
+            {loadingTelemetry && (
+              <PanelLoadingOverlay
+                label="Downloading Car Telemetry Traces"
+                sublabel="Aligning speed, delta-time, throttle, brake & gear across track distance…"
+              />
+            )}
+            <TelemetryCanvas comparison={comparison} />
           </div>
+        ) : (
+          <TableSkeleton
+            rows={12}
+            label="Downloading OpenF1 Car Telemetry"
+            sublabel="Fetching high-frequency speed, throttle, brake, gear & RPM channels…"
+          />
         )}
       </section>
 
       {/* Lap Time Distribution & Tire Degradation Studio */}
       <div className="split-grid">
-        <section className="panel">
+        <section className="panel panel-loadable">
+          {loadingStints && (
+            <PanelLoadingOverlay
+              label="Computing Tire Degradation Curves"
+              sublabel="Analyzing stint pace and excluding Pit/SC outliers…"
+            />
+          )}
           <div className="panel-header">
             <h2 className="panel-title">
               <TrendingUp size={15} color="#FACC15" />

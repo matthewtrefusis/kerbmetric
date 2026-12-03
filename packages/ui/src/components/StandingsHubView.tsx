@@ -7,11 +7,13 @@ import {
   type WhatIfRaceInput,
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
+import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
 
 export function StandingsHubView() {
-  const { client } = useApex();
+  const { client, startLoading } = useApex();
   const [season, setSeason] = useState<number>(2026);
   const [standings, setStandings] = useState<StandingsResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'wdc' | 'wcc' | 'matrix' | 'whatif'>('wdc');
   const [hoverRound, setHoverRound] = useState<number | null>(null);
 
@@ -24,19 +26,29 @@ export function StandingsHubView() {
 
   useEffect(() => {
     let active = true;
-    client.getStandings(season).then((data) => {
-      if (!active) return;
-      setStandings(data);
-      if (data.drivers.length >= 10) {
-        const defaultTop10 = data.drivers.slice(0, 10).map((d) => d.code);
-        setWhatIfOrder(defaultTop10);
-        setFastestLapCode(defaultTop10[0] ?? 'NOR');
-      }
-    });
+    setLoading(true);
+    const stop = startLoading(`Loading ${season} standings…`);
+    client
+      .getStandings(season)
+      .then((data) => {
+        if (!active) return;
+        setStandings(data);
+        setLoading(false);
+        if (data.drivers.length >= 10) {
+          const defaultTop10 = data.drivers.slice(0, 10).map((d) => d.code);
+          setWhatIfOrder(defaultTop10);
+          setFastestLapCode(defaultTop10[0] ?? 'NOR');
+        }
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      })
+      .finally(() => stop());
     return () => {
       active = false;
+      stop();
     };
-  }, [client, season]);
+  }, [client, season, startLoading]);
 
   const whatIfProjection = useMemo(() => {
     if (!standings) return null;
@@ -146,10 +158,22 @@ export function StandingsHubView() {
 
       {/* Main Content */}
       {!standings ? (
-        <div className="panel panel-body" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-          Loading championship telemetry…
-        </div>
-      ) : activeTab === 'whatif' && whatIfProjection ? (
+        <section className="panel">
+          <TableSkeleton
+            rows={12}
+            label={`Loading ${season} Championship Standings`}
+            sublabel="Fetching WDC, WCC & full round-by-round results from Jolpica-F1…"
+          />
+        </section>
+      ) : (
+        <div className="panel-loadable">
+          {loading && (
+            <PanelLoadingOverlay
+              label={`Loading ${season} Season Standings`}
+              sublabel="Aggregating all completed Grand Prix rounds…"
+            />
+          )}
+          {activeTab === 'whatif' && whatIfProjection ? (
         <div className="split-grid">
           {/* Simulator Controls */}
           <section className="panel">
@@ -491,6 +515,8 @@ export function StandingsHubView() {
               />
             </div>
           </section>
+        </div>
+          )}
         </div>
       )}
     </div>

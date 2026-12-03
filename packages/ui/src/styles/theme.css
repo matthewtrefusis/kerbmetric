@@ -749,3 +749,119 @@ body,
 ::-webkit-scrollbar-thumb:hover {
   background: #3d4b66;
 }
+
+/* Loading States, Shimmer Skeletons & Global Progress Bar */
+@keyframes apex-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes apex-shimmer {
+  0% {
+    background-position: -450px 0;
+  }
+  100% {
+    background-position: 450px 0;
+  }
+}
+
+@keyframes apex-progress-slide {
+  0% {
+    transform: translateX(-100%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(30%) scaleX(0.65);
+  }
+  100% {
+    transform: translateX(220%) scaleX(0.35);
+  }
+}
+
+.apex-spin {
+  animation: apex-spin 0.8s linear infinite;
+}
+
+.apex-top-progress {
+  position: sticky;
+  top: 54px;
+  z-index: 39;
+  height: 2.5px;
+  width: 100%;
+  background: rgba(225, 6, 0, 0.14);
+  overflow: hidden;
+}
+
+.apex-top-progress-bar {
+  height: 100%;
+  width: 45%;
+  background: linear-gradient(90deg, transparent 0%, #e10600 45%, #ff6b66 75%, transparent 100%);
+  animation: apex-progress-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.apex-loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(225, 6, 0, 0.16);
+  border: 1px solid rgba(225, 6, 0, 0.45);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #ff807c;
+  white-space: nowrap;
+}
+
+.panel-loadable {
+  position: relative;
+}
+
+.panel-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(9, 11, 15, 0.72);
+  backdrop-filter: blur(2.5px);
+  padding: 20px;
+  text-align: center;
+}
+
+.panel-loading-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.skeleton-line {
+  height: 12px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 25%,
+    rgba(255, 255, 255, 0.11) 50%,
+    rgba(255, 255, 255, 0.04) 75%
+  );
+  background-size: 900px 100%;
+  animation: apex-shimmer 1.3s ease-in-out infinite;
+}
+
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+

@@ -40,6 +40,8 @@ interface ApexContextValue {
   toast: string | null;
   showToast: (msg: string) => void;
   buildShareUrl: (overrideView?: AppView) => string;
+  activeLoadingLabel: string | null;
+  startLoading: (label: string) => () => void;
 }
 
 const ApexContext = createContext<ApexContextValue | null>(null);
@@ -135,6 +137,20 @@ export function ApexProvider({
   });
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [loadingTasks, setLoadingTasks] = useState<Array<{ id: number; label: string }>>([]);
+
+  const startLoading = useCallback((label: string) => {
+    const id = Date.now() + Math.random();
+    setLoadingTasks((prev) => [...prev, { id, label }]);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      setLoadingTasks((prev) => prev.filter((t) => t.id !== id));
+    };
+  }, []);
+
+  const activeLoadingLabel = loadingTasks.length > 0 ? loadingTasks[loadingTasks.length - 1]!.label : null;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -249,6 +265,8 @@ export function ApexProvider({
       toast,
       showToast,
       buildShareUrl,
+      activeLoadingLabel,
+      startLoading,
     }),
     [
       client,
@@ -264,6 +282,8 @@ export function ApexProvider({
       toast,
       showToast,
       buildShareUrl,
+      activeLoadingLabel,
+      startLoading,
     ]
   );
 

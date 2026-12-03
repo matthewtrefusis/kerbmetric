@@ -23,6 +23,7 @@ import {
   type TireCompound,
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
+import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
 import { VirtualList } from './VirtualTable.js';
 
 function tireLetter(c: TireCompound): string {
@@ -49,7 +50,7 @@ function flagLabel(status: LiveSessionSnapshot['trackStatus']): string {
 }
 
 export function TimingTowerView() {
-  const { client, platform, openTelemetryComparison, preferences, showToast } = useApex();
+  const { client, platform, openTelemetryComparison, preferences, showToast, startLoading } = useApex();
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [selectedSessionKey, setSelectedSessionKey] = useState<number | undefined>(undefined);
@@ -66,26 +67,34 @@ export function TimingTowerView() {
 
   useEffect(() => {
     let active = true;
-    client.getSessions().then((list) => {
-      if (!active) return;
-      setSessions(list);
-      if (list.length > 0) {
-        setSelectedSessionKey((prev) =>
-          prev !== undefined && list.some((s) => s.sessionKey === prev)
-            ? prev
-            : list[0]!.sessionKey
-        );
-      }
-    });
+    const stop = startLoading('Loading 2026 sessions…');
+    client
+      .getSessions()
+      .then((list) => {
+        if (!active) return;
+        setSessions(list);
+        if (list.length > 0) {
+          setSelectedSessionKey((prev) =>
+            prev !== undefined && list.some((s) => s.sessionKey === prev)
+              ? prev
+              : list[0]!.sessionKey
+          );
+        }
+      })
+      .finally(() => stop());
     return () => {
       active = false;
+      stop();
     };
-  }, [client]);
+  }, [client, startLoading]);
 
   // Fetch snapshot whenever session or scrubLap changes
   useEffect(() => {
     let active = true;
     setLoading(true);
+    const stop = startLoading(
+      scrubLap ? `Loading Lap ${scrubLap} timing…` : 'Fetching OpenF1 timing tower…'
+    );
     client
       .getLiveSnapshot({ sessionKey: selectedSessionKey, replayLap: scrubLap })
       .then((snap) => {
@@ -95,11 +104,13 @@ export function TimingTowerView() {
       })
       .catch(() => {
         if (active) setLoading(false);
-      });
+      })
+      .finally(() => stop());
     return () => {
       active = false;
+      stop();
     };
-  }, [client, selectedSessionKey, scrubLap]);
+  }, [client, selectedSessionKey, scrubLap, startLoading]);
 
   // Subscribe to SSE live updates when on Web and session is live
   useEffect(() => {
@@ -354,16 +365,25 @@ export function TimingTowerView() {
               </div>
 
               {loading && !snapshot ? (
-                <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)' }}>
-                  Connecting to telemetry stream…
-                </div>
+                <TableSkeleton
+                  rows={16}
+                  label="Fetching Live Timing Tower"
+                  sublabel="Pulling OpenF1 positions, intervals, sectors & stints…"
+                />
               ) : (
-                <VirtualList
-                  items={snapshot?.timingTower ?? []}
-                  rowHeight={38}
-                  height={Math.min(760, Math.max(380, (snapshot?.timingTower.length ?? 20) * 38))}
-                  getKey={(item) => item.driverNumber}
-                  renderRow={(entry) => (
+                <div className="panel-loadable">
+                  {loading && !isPlaying && (
+                    <PanelLoadingOverlay
+                      label={scrubLap ? `Seeking to Lap ${scrubLap}…` : 'Switching Grand Prix Session…'}
+                      sublabel="Syncing positions, intervals, tyres & race control"
+                    />
+                  )}
+                  <VirtualList
+                    items={snapshot?.timingTower ?? []}
+                    rowHeight={38}
+                    height={Math.min(760, Math.max(380, (snapshot?.timingTower.length ?? 20) * 38))}
+                    getKey={(item) => item.driverNumber}
+                    renderRow={(entry) => (
                     <div
                       className={`tower-row ${selectedDriver === entry.driverNumber ? 'selected' : ''}`}
                       onClick={() => handleRowCompare(entry)}
@@ -448,6 +468,7 @@ export function TimingTowerView() {
                     </div>
                   )}
                 />
+                </div>
               )}
             </div>
           </div>
