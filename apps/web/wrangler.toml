@@ -3,14 +3,12 @@ main = "src/worker/index.ts"
 compatibility_date = "2025-07-18"
 compatibility_flags = ["nodejs_compat"]
 
-# Production Worker (attach your custom .com domain below or in Cloudflare Dashboard
-# -> Workers & Pages -> kerbmetric -> Settings -> Domains & Routes -> Add Custom Domain)
-# Example:
-# routes = [
-#   { pattern = "kerbmetric.com", custom_domain = true },
-#   { pattern = "www.kerbmetric.com", custom_domain = true }
-# ]
-workers_dev = true
+# Production Worker — served exclusively on kerbmetric.com (dev stays on *.workers.dev)
+routes = [
+  { pattern = "kerbmetric.com", custom_domain = true },
+  { pattern = "www.kerbmetric.com", custom_domain = true }
+]
+workers_dev = false
 
 [assets]
 directory = "./dist/client"
@@ -47,6 +45,7 @@ LIVE_POLL_INTERVAL_MS = "6000"
 [env.dev]
 name = "kerbmetric-dev"
 workers_dev = true
+routes = []
 
 [[env.dev.kv_namespaces]]
 binding = "F1_CACHE"

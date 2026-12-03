@@ -33,5 +33,5 @@ Allow: /
 User-agent: Applebot-Extended
 Allow: /
 
-Sitemap: https://kerbmetric.matthewtrefusis.workers.dev/sitemap.xml
-# LLM-friendly index: https://kerbmetric.matthewtrefusis.workers.dev/llms.txt
+Sitemap: https://kerbmetric.com/sitemap.xml
+# LLM-friendly index: https://kerbmetric.com/llms.txt
