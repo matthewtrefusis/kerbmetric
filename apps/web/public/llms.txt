@@ -1,28 +1,28 @@
 # KerbMetric
 
-> Cross-platform Formula 1 pit-wall tracking suite deployed on Cloudflare Workers (Edge Web App) and Tauri v2 (native Windows, macOS, and Linux Desktop App) with live/replay timing towers, car-to-car telemetry lap comparison, tire degradation analytics, 1950–2026 championship standings & What-If simulator, and a 26-circuit explorer.
+> Cross-platform Formula 1 pit-wall analytics suite deployed on Cloudflare Workers (Edge Web App) and Tauri v2 (native Windows, macOS, and Linux Desktop App) with lap-by-lap race replay timing towers, car-to-car telemetry comparison, tire degradation analytics, 1950–2026 championship standings & What-If simulator, and real GPS circuit maps.
 
-KerbMetric combines real-time/historical Grand Prix telemetry from OpenF1 (2023–2026) with complete World Championship history from Jolpica-F1 (1950–2026, all 77 F1 seasons) behind a multi-tier Cloudflare Edge cache (Edge Cache API, Isolate L1, KV, D1, and Durable Objects SSE fan-out).
+KerbMetric combines post-session Grand Prix telemetry from OpenF1 (2023–2026, available shortly after each session finishes on the free OpenF1 tier; real-time timing during an active race is restricted by OpenF1 to paid API accounts) with complete World Championship history from Jolpica-F1 (1950–2026, all 77 F1 seasons) behind a multi-tier Cloudflare Edge cache (Edge Cache API, Isolate L1, KV, D1, and Durable Objects).
 
 ## Core Views
 
-- [Command Center (Live Timing Tower)](https://kerbmetric.matthewtrefusis.com/?view=live): Virtualized 20–22 car F1 timing tower with purple/green/yellow sector & mini-sector splits, driver headshots, lap-by-lap race replay scrubber, live SVG track map, session-windowed track weather telemetry with wind compass, FIA race control bulletins, and Tyre Strategy Gantt timeline.
+- [Command Center (Timing Tower & Race Replay)](https://kerbmetric.matthewtrefusis.com/?view=live): Virtualized 20–22 car F1 timing tower with purple/green/yellow sector & mini-sector splits, driver headshots, 1×–10× lap-by-lap race replay scrubber for completed sessions, SVG track map, session-windowed track weather telemetry with wind compass, FIA race control bulletins, and Tyre Strategy Gantt timeline.
 - [Telemetry Studio](https://kerbmetric.matthewtrefusis.com/?view=telemetry): Distance-normalized speed, delta-time, throttle, brake, gear, RPM, and DRS trace comparison between any two drivers/laps, crosshair-synced circuit dominance heatmap, linear-regression tire stint degradation slopes, shareable deep links, and CSV/JSON export.
 - [Championship Hub (1950–2026)](https://kerbmetric.matthewtrefusis.com/?view=standings): Complete WDC and WCC tables across all 77 Formula 1 seasons (1950–2026), round-by-round Grand Prix classifications, Teammate Race & Qualifying head-to-head matrix, championship points progression charts, and a multi-race What-If title simulator.
-- [Schedule & Circuit Explorer](https://kerbmetric.matthewtrefusis.com/?view=calendar): 1950–2026 race calendars, live next-session countdown timer, local/UTC timezone switching, session reminders, and 26 custom SVG circuit profiles with named key corners, lap records, and track characteristics.
+- [Schedule & Circuit Explorer](https://kerbmetric.matthewtrefusis.com/?view=calendar): 1950–2026 race calendars, next-session countdown timer, local/UTC timezone switching, session reminders, and real GPS-projected SVG circuit profiles (26 active + 14 classic circuits) with named key corners, lap records, and track characteristics.
 
 ## Public JSON API Endpoints
 
 - [Sessions API](https://kerbmetric.matthewtrefusis.com/api/sessions?year=2026): List Race, Qualifying, and Sprint sessions for any OpenF1 season (`2023`–`2026`).
-- [Live / Replay Snapshot API](https://kerbmetric.matthewtrefusis.com/api/live/snapshot): Full timing tower, track status, race control feed, and sanitized track weather snapshot (`?sessionKey=<key>&replayLap=<lap>`).
+- [Session Snapshot / Replay API](https://kerbmetric.matthewtrefusis.com/api/live/snapshot): Full timing tower, track status, race control feed, and sanitized track weather snapshot (`?sessionKey=<key>&replayLap=<lap>`).
 - [Telemetry Comparison API](https://kerbmetric.matthewtrefusis.com/api/telemetry/compare): Distance-aligned 240-point telemetry traces and delta curve for two drivers (`?sessionKey=<key>&driver1=<num>&driver2=<num>`).
 - [Tire Stint Analysis API](https://kerbmetric.matthewtrefusis.com/api/telemetry/stints): Per-driver stint lengths, compounds, average pace, and degradation slopes (`?sessionKey=<key>`).
 - [Championship Standings API](https://kerbmetric.matthewtrefusis.com/api/standings/2026): WDC, WCC, round classifications, progression, and H2H for any season from `1950` to `2026` (append `?lite=1` for fast WDC/WCC-only payload).
 - [Season Calendar API](https://kerbmetric.matthewtrefusis.com/api/calendar/2026): Complete race weekend schedule, session timestamps, and race winners for any season `1950`–`2026`.
-- [Circuit Metadata API](https://kerbmetric.matthewtrefusis.com/api/circuits/silverstone): Detailed circuit profile, length, laps, key corners, and SVG track path.
+- [Circuit Metadata API](https://kerbmetric.matthewtrefusis.com/api/circuits/silverstone): Detailed circuit profile, length, laps, key corners, and GPS-projected SVG track path.
 
 ## Desktop App & Documentation
 
-- [Desktop App Releases (Windows, macOS, Linux)](https://github.com/matthewtrefusis/kerbmetric/releases/latest): Native Tauri v2 desktop installers with local SQLite offline caching, live P1 system tray ticker, and native OS Red Flag / Safety Car alerts.
+- [Desktop App Releases (Windows, macOS, Linux)](https://github.com/matthewtrefusis/kerbmetric/releases/latest): Native Tauri v2 desktop installers with local SQLite offline caching, P1 system tray ticker, and native OS notifications.
 - [Full Technical Reference for AI Agents](https://kerbmetric.matthewtrefusis.com/llms-full.txt): Detailed schemas, query parameters, architecture, and data source notes.
 - [Source Repository](https://github.com/matthewtrefusis/kerbmetric): Monorepo containing `@apextelemetry/core`, `@apextelemetry/ui`, `@apextelemetry/web`, `@apextelemetry/desktop`, and `apex-storage` (Rust).

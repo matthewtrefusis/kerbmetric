@@ -9,7 +9,8 @@
 ## Data Coverage & Upstream Sources
 
 1. **OpenF1 (`https://api.openf1.org/v1`) — 2023 to 2026:**
-   - Provides session lists, driver rosters/headshots, live/historical positions, downsampled intervals, lap & sector times, mini-sector segment statuses, tire stints, pit stops, FIA race control bulletins, car telemetry (`speed`, `throttle`, `brake`, `n_gear`, `rpm`, `drs`), and trackside weather sensors.
+   - Provides session lists, driver rosters/headshots, historical/post-session positions, downsampled intervals, lap & sector times, mini-sector segment statuses, tire stints, pit stops, FIA race control bulletins, car telemetry (`speed`, `throttle`, `brake`, `n_gear`, `rpm`, `drs`), and trackside weather sensors.
+   - **Free-tier availability:** OpenF1 serves completed sessions for free shortly after each session ends (powering KerbMetric's lap-by-lap race replay and telemetry studio). Real-time data during an active F1 session is restricted by OpenF1 to paid API accounts.
    - Weather telemetry filters out sensor-dropout glitches (`track_temperature <= 1°C`), scopes readings to the actual session window, tracks `hadRainInSession`, and computes session `[min, max]` track and air temperature ranges.
 2. **Jolpica-F1 (`https://api.jolpi.ca/ergast/f1`) — 1950 to 2026 (77 F1 Seasons):**
    - Provides World Drivers' Championship (WDC), World Constructors' Championship (WCC, 1958–2026), full race calendars, Grand Prix winners, and paginated round-by-round classifications.

@@ -459,9 +459,9 @@ export function createWorkerApp() {
       (view === 'telemetry' || view === 'standings' || view === 'calendar' || view === 'live')
     ) {
       const origin = new URL(c.req.url).origin;
-      let title = 'KerbMetric — Formula 1 Live Timing, Telemetry & Championship Suite';
+      let title = 'KerbMetric — Formula 1 Timing Replay, Telemetry & Championship Suite';
       let desc =
-        'Interactive Formula 1 pit-wall tracking suite with live timing tower, telemetry lap comparison, tire degradation curves, and 1950–2026 championship archive.';
+        'Interactive Formula 1 pit-wall analytics suite with lap-by-lap race replay timing tower, telemetry lap comparison, tire degradation curves, and 1950–2026 championship archive.';
       let canonical = `${origin}/?view=${view}`;
 
       if (view === 'telemetry') {
@@ -478,11 +478,11 @@ export function createWorkerApp() {
         title = 'KerbMetric — Formula 1 Championship Hub (1950–2026 WDC & WCC)';
         desc = 'Explore all 77 Formula 1 seasons (1950–2026) with WDC & WCC tables, teammate head-to-head matrices, race classifications, and a What-If title simulator.';
       } else if (view === 'calendar') {
-        title = 'KerbMetric — Formula 1 Race Schedule & 26-Circuit Explorer';
-        desc = 'Browse Formula 1 Grand Prix calendars from 1950 to 2026 with live session countdowns, local/UTC timetables, and detailed SVG circuit profiles.';
+        title = 'KerbMetric — Formula 1 Race Schedule & GPS Circuit Explorer';
+        desc = 'Browse Formula 1 Grand Prix calendars from 1950 to 2026 with next-session countdowns, local/UTC timetables, and real GPS-projected circuit profiles.';
       } else if (view === 'live') {
-        title = 'KerbMetric — Formula 1 Command Center & Live Timing Tower';
-        desc = 'Real-time and replay Formula 1 timing tower with sector splits, mini-sectors, live track map, track weather telemetry, and Tyre Strategy Gantt.';
+        title = 'KerbMetric — Formula 1 Command Center & Race Replay Timing Tower';
+        desc = 'Lap-by-lap Formula 1 race replay timing tower for completed sessions with sector splits, mini-sectors, SVG track map, track weather telemetry, and Tyre Strategy Gantt.';
       }
 
       const upsertTag = (doc: string, pattern: RegExp, tag: string) =>
