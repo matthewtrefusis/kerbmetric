@@ -10,6 +10,7 @@ import {
   buildReplayTelemetryComparison,
   REPLAY_SESSIONS,
 } from './data/replay.js';
+import { RateLimitedHttpClient } from './http.js';
 import type {
   CacheStats,
   CalendarResponse,
@@ -59,7 +60,16 @@ export class WorkerHttpTransport implements TransportAdapter {
     this.apiBase = apiBase.replace(/\/$/, '');
     this.fetchFn = fetchFn ?? ((input, init) => fetch(input, init));
     this.allowDirectBrowserFallback = !fetchFn && typeof window !== 'undefined';
-    this.directJolpica = new JolpicaAdapter({ cache: this.directCache });
+    this.directJolpica = new JolpicaAdapter({
+      cache: this.directCache,
+      http: new RateLimitedHttpClient({
+        maxRequests: 2,
+        windowMs: 1050,
+        maxRetries: 2,
+        maxRetryAfterMs: 2500,
+        timeoutMs: 9000,
+      }),
+    });
   }
 
   private async getJson<T>(path: string): Promise<T> {

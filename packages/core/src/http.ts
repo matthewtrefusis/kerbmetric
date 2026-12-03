@@ -73,13 +73,14 @@ export class RateLimitedHttpClient {
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
       try {
+        const isBrowser = typeof window !== 'undefined';
+        const reqHeaders: Record<string, string> = isBrowser
+          ? { Accept: 'application/json', ...headers }
+          : { Accept: 'application/json', 'User-Agent': 'ApexTelemetry/1.0', ...headers };
+
         const response = await this.fetchFn(url, {
           method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'ApexTelemetry/1.0',
-            ...headers,
-          },
+          headers: reqHeaders,
           signal: controller.signal,
         });
 

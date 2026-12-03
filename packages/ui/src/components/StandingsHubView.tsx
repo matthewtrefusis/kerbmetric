@@ -26,6 +26,7 @@ export function StandingsHubView() {
   const [standings, setStandings] = useState<StandingsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [enrichingResults, setEnrichingResults] = useState<boolean>(false);
+  const [retryTick, setRetryTick] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<'wdc' | 'wcc' | 'results' | 'matrix' | 'whatif'>('wdc');
   const [hoverRound, setHoverRound] = useState<number | null>(null);
   const [selectedResultRound, setSelectedResultRound] = useState<number | null>(null);
@@ -38,6 +39,7 @@ export function StandingsHubView() {
 
   useEffect(() => {
     let active = true;
+    let phase2Timer: ReturnType<typeof setTimeout> | null = null;
     setLoading(true);
     setEnrichingResults(false);
     setDriverSearch('');
@@ -83,22 +85,25 @@ export function StandingsHubView() {
         setLoading(false);
         stop();
 
-        // Phase 2: if full race-by-race results weren't already cached, enrich quietly in background
+        // Phase 2: debounce 450ms so rapid season browsing doesn't waste Jolpica rate quota
         const hasResults = (liteData.roundResults?.length ?? 0) > 0;
         if (!hasResults && liteData.mode !== 'replay') {
           setEnrichingResults(true);
-          client
-            .getStandings(season)
-            .then((fullData) => {
-              if (!active) return;
-              if (fullData.mode !== 'replay' && fullData.drivers.length > 0) {
-                applyStandings(fullData, false);
-              }
-            })
-            .catch(() => {})
-            .finally(() => {
-              if (active) setEnrichingResults(false);
-            });
+          phase2Timer = setTimeout(() => {
+            if (!active) return;
+            client
+              .getStandings(season)
+              .then((fullData) => {
+                if (!active) return;
+                if (fullData.mode !== 'replay' && fullData.drivers.length > 0) {
+                  applyStandings(fullData, false);
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                if (active) setEnrichingResults(false);
+              });
+          }, 450);
         }
       })
       .catch(() => {
@@ -110,9 +115,10 @@ export function StandingsHubView() {
 
     return () => {
       active = false;
+      if (phase2Timer) clearTimeout(phase2Timer);
       stop();
     };
-  }, [client, season, startLoading]);
+  }, [client, season, startLoading, retryTick]);
 
   const currentSim = simRaces[activeSimIdx] ?? simRaces[0];
 
@@ -292,8 +298,66 @@ export function StandingsHubView() {
             sublabel="Fetching WDC & WCC tables from Jolpica-F1…"
           />
         </section>
+      ) : standings.mode === 'replay' && season < 2025 ? (
+        <section className="panel">
+          <div
+            className="panel-body"
+            style={{
+              padding: '36px 24px',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 12,
+            }}
+          >
+            <Trophy size={26} color="#F59E0B" />
+            <div className="display-font" style={{ fontSize: 16, fontWeight: 700 }}>
+              {season} Championship Archive Temporarily Rate-Limited
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', maxWidth: 460 }}>
+              Jolpica-F1 briefly throttled requests while browsing seasons. Wait a second and retry to load the official {season} World Championship standings.
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setRetryTick((t) => t + 1)}
+              style={{ marginTop: 4 }}
+            >
+              <RefreshCw size={13} />
+              Retry {season} Standings
+            </button>
+          </div>
+        </section>
       ) : (
         <div className="panel-loadable">
+          {standings.mode === 'replay' && (
+            <div
+              className="panel"
+              style={{
+                marginBottom: 12,
+                padding: '8px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                background: 'rgba(245, 158, 11, 0.08)',
+                borderColor: 'rgba(245, 158, 11, 0.3)',
+              }}
+            >
+              <span style={{ fontSize: 12, color: '#FDE68A' }}>
+                Showing offline sample standings (Jolpica-F1 temporarily rate-limited).
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setRetryTick((t) => t + 1)}
+              >
+                <RefreshCw size={12} />
+                Retry {season}
+              </button>
+            </div>
+          )}
           {loading && (
             <PanelLoadingOverlay
               label={`Loading ${season} Season Standings`}
