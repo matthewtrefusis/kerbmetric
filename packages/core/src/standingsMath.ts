@@ -20,31 +20,41 @@ export function simulateChampionshipWhatIf(
 ): WhatIfProjection {
   const driverBonus = new Map<string, number>();
   const constructorBonus = new Map<string, number>();
-  const driverToConstructor = new Map<string, string>();
+  const tokenToDriverId = new Map<string, string>();
+  const driverIdToConstructor = new Map<string, string>();
 
   for (const d of currentDrivers) {
-    driverBonus.set(d.code, 0);
-    driverToConstructor.set(d.code, d.constructorId);
+    driverBonus.set(d.driverId, 0);
+    tokenToDriverId.set(d.driverId, d.driverId);
+    // Only register code alias if not already claimed by a higher-ranked driver
+    if (!tokenToDriverId.has(d.code)) {
+      tokenToDriverId.set(d.code, d.driverId);
+    }
+    driverIdToConstructor.set(d.driverId, d.constructorId);
   }
   for (const c of currentConstructors) {
     constructorBonus.set(c.constructorId, 0);
   }
 
+  const resolveId = (token: string): string | undefined => tokenToDriverId.get(token);
+
   for (const race of simulatedRaces) {
-    race.top10.slice(0, 10).forEach((driverCode, idx) => {
+    const resolvedTop10 = race.top10.slice(0, 10).map(resolveId);
+    resolvedTop10.forEach((driverId, idx) => {
+      if (!driverId) return;
       const pts = RACE_POINTS_TABLE[idx] ?? 0;
-      driverBonus.set(driverCode, (driverBonus.get(driverCode) ?? 0) + pts);
-      const cid = driverToConstructor.get(driverCode);
+      driverBonus.set(driverId, (driverBonus.get(driverId) ?? 0) + pts);
+      const cid = driverIdToConstructor.get(driverId);
       if (cid) {
         constructorBonus.set(cid, (constructorBonus.get(cid) ?? 0) + pts);
       }
     });
 
     if (awardFastestLapPoint && race.fastestLapDriverCode) {
-      const flCode = race.fastestLapDriverCode;
-      if (race.top10.slice(0, 10).includes(flCode)) {
-        driverBonus.set(flCode, (driverBonus.get(flCode) ?? 0) + 1);
-        const cid = driverToConstructor.get(flCode);
+      const flId = resolveId(race.fastestLapDriverCode);
+      if (flId && resolvedTop10.includes(flId)) {
+        driverBonus.set(flId, (driverBonus.get(flId) ?? 0) + 1);
+        const cid = driverIdToConstructor.get(flId);
         if (cid) {
           constructorBonus.set(cid, (constructorBonus.get(cid) ?? 0) + 1);
         }
@@ -52,10 +62,12 @@ export function simulateChampionshipWhatIf(
     }
 
     if (race.sprintTop8) {
-      race.sprintTop8.slice(0, 8).forEach((driverCode, idx) => {
+      race.sprintTop8.slice(0, 8).forEach((token, idx) => {
+        const driverId = resolveId(token);
+        if (!driverId) return;
         const pts = SPRINT_POINTS_TABLE[idx] ?? 0;
-        driverBonus.set(driverCode, (driverBonus.get(driverCode) ?? 0) + pts);
-        const cid = driverToConstructor.get(driverCode);
+        driverBonus.set(driverId, (driverBonus.get(driverId) ?? 0) + pts);
+        const cid = driverIdToConstructor.get(driverId);
         if (cid) {
           constructorBonus.set(cid, (constructorBonus.get(cid) ?? 0) + pts);
         }
@@ -65,7 +77,7 @@ export function simulateChampionshipWhatIf(
 
   const projectedDrivers = currentDrivers
     .map((d) => {
-      const deltaPoints = driverBonus.get(d.code) ?? 0;
+      const deltaPoints = driverBonus.get(d.driverId) ?? 0;
       return {
         ...d,
         deltaPoints,

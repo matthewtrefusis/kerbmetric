@@ -406,4 +406,61 @@ describe('26-Circuit Catalog & OpenF1 real-session enhancements', () => {
     expect(prog.progression[0]?.driverPoints['beltoise']).toBe(6);
     expect(prog.progression[0]?.driverPoints['belso']).toBe(0);
   });
+
+  it('derives Qualifying gaps to pole from best laps when OpenF1 intervals are empty', () => {
+    const res = buildTimingTowerFromOpenF1({
+      drivers: [
+        { driver_number: 12, name_acronym: 'ANT', full_name: 'Kimi Antonelli', team_name: 'Mercedes', team_colour: '27F4D2' },
+        { driver_number: 63, name_acronym: 'RUS', full_name: 'George Russell', team_name: 'Mercedes', team_colour: '27F4D2' },
+      ],
+      positions: [
+        { driver_number: 12, position: 1, date: '2026-11-28T18:55:00Z' },
+        { driver_number: 63, position: 2, date: '2026-11-28T18:55:00Z' },
+      ],
+      intervals: [],
+      laps: [
+        { driver_number: 12, lap_number: 10, date_start: '2026-11-28T18:50:00Z', lap_duration: 80.100, duration_sector_1: 26.0, duration_sector_2: 30.0, duration_sector_3: 24.1 },
+        { driver_number: 63, lap_number: 10, date_start: '2026-11-28T18:50:10Z', lap_duration: 80.245, duration_sector_1: 26.1, duration_sector_2: 30.0, duration_sector_3: 24.145 },
+      ],
+      stints: [],
+      pits: [],
+    });
+
+    expect(res.timingTower[0]?.gapToLeader).toBe('POLE');
+    expect(res.timingTower[1]?.gapToLeader).toBe('+0.145');
+    expect(res.timingTower[1]?.intervalToAhead).toBe('+0.145');
+  });
+
+  it('computes Grid/Qualifying H2H separately from Race H2H and disambiguates What-If by driverId', () => {
+    const prog = buildChampionshipProgression([
+      {
+        season: '2026',
+        round: '1',
+        raceName: 'Australian GP',
+        Circuit: { circuitId: 'albert_park', circuitName: 'Albert Park', Location: { lat: '0', long: '0', locality: 'Melbourne', country: 'Australia' } },
+        date: '2026-03-08',
+        Results: [
+          { position: '1', grid: '3', points: '25', status: 'Finished', Driver: { driverId: 'russell', code: 'RUS', givenName: 'George', familyName: 'Russell' }, Constructor: { constructorId: 'mercedes', name: 'Mercedes' } },
+          { position: '2', grid: '1', points: '18', status: 'Finished', Driver: { driverId: 'antonelli', code: 'ANT', givenName: 'Kimi', familyName: 'Antonelli' }, Constructor: { constructorId: 'mercedes', name: 'Mercedes' } },
+        ],
+      },
+    ]);
+    // RUS won the race (1-0), ANT won grid/quali (0-1)
+    expect(prog.headToHead[0]?.raceHeadToHead).toEqual([1, 0]);
+    expect(prog.headToHead[0]?.qualiHeadToHead).toEqual([0, 1]);
+
+    // What-If disambiguation when two drivers share code 'SCH'
+    const proj = simulateChampionshipWhatIf(
+      [
+        { position: 1, driverId: 'scheckter', code: 'SCH', driverNumber: 3, firstName: 'Jody', lastName: 'Scheckter', nationality: 'South African', constructorId: 'tyrrell', constructorName: 'Tyrrell', teamColor: '#0033A0', points: 45, wins: 2, podiums: 6, dnfs: 0, avgFinish: 8.6 },
+        { position: 2, driverId: 'schenken', code: 'SCH', driverNumber: 32, firstName: 'Tim', lastName: 'Schenken', nationality: 'Australian', constructorId: 'lotus', constructorName: 'Lotus', teamColor: '#006F3C', points: 0, wins: 0, podiums: 0, dnfs: 0, avgFinish: 18 },
+      ],
+      [],
+      [{ round: 16, raceName: 'Finale', top10: ['schenken'] }]
+    );
+    const scheckter = proj.drivers.find((d) => d.driverId === 'scheckter');
+    const schenken = proj.drivers.find((d) => d.driverId === 'schenken');
+    expect(schenken?.deltaPoints).toBe(25);
+    expect(scheckter?.deltaPoints).toBe(0);
+  });
 });

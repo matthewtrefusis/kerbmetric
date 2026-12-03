@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calculator, Flag, Plus, RefreshCw, Trash2, Trophy, Users } from 'lucide-react';
+import { Calculator, Flag, Plus, RefreshCw, Search, Trash2, Trophy, Users } from 'lucide-react';
 import {
   RACE_POINTS_TABLE,
   simulateChampionshipWhatIf,
@@ -14,20 +14,21 @@ import { SeasonPicker } from './SeasonPicker.js';
 interface SimRaceDraft {
   id: string;
   label: string;
+  /** Unique driverIds */
   top10: string[];
   hasSprint: boolean;
   sprintTop8: string[];
-  fastestLapCode: string;
+  fastestLapDriverId: string;
 }
 
 export function StandingsHubView() {
-  const { client, startLoading } = useApex();
-  const [season, setSeason] = useState<number>(2026);
+  const { client, startLoading, selectedSeason: season, setSelectedSeason: setSeason } = useApex();
   const [standings, setStandings] = useState<StandingsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'wdc' | 'wcc' | 'results' | 'matrix' | 'whatif'>('wdc');
   const [hoverRound, setHoverRound] = useState<number | null>(null);
   const [selectedResultRound, setSelectedResultRound] = useState<number | null>(null);
+  const [driverSearch, setDriverSearch] = useState<string>('');
 
   // Multi-race What-If simulator state
   const [simRaces, setSimRaces] = useState<SimRaceDraft[]>([]);
@@ -37,6 +38,7 @@ export function StandingsHubView() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setDriverSearch('');
     const stop = startLoading(`Loading ${season} standings…`);
     client
       .getStandings(season)
@@ -47,7 +49,7 @@ export function StandingsHubView() {
         setSelectedResultRound(data.roundResults?.[0]?.round ?? null);
 
         if (data.drivers.length >= 10) {
-          const defaultTop10 = data.drivers.slice(0, 10).map((d) => d.code);
+          const defaultTop10 = data.drivers.slice(0, 10).map((d) => d.driverId);
           const initialRaces =
             data.remainingRaces.length > 0
               ? data.remainingRaces.slice(0, 4).map((r) => ({
@@ -56,7 +58,7 @@ export function StandingsHubView() {
                   top10: [...defaultTop10],
                   hasSprint: r.hasSprint,
                   sprintTop8: defaultTop10.slice(0, 8),
-                  fastestLapCode: defaultTop10[0] ?? 'NOR',
+                  fastestLapDriverId: defaultTop10[0] ?? '',
                 }))
               : [
                   {
@@ -65,7 +67,7 @@ export function StandingsHubView() {
                     top10: [...defaultTop10],
                     hasSprint: false,
                     sprintTop8: defaultTop10.slice(0, 8),
-                    fastestLapCode: defaultTop10[0] ?? 'NOR',
+                    fastestLapDriverId: defaultTop10[0] ?? '',
                   },
                 ];
           setSimRaces(initialRaces);
@@ -90,7 +92,7 @@ export function StandingsHubView() {
       round: standings.completedRounds + idx + 1,
       raceName: r.label,
       top10: r.top10,
-      fastestLapDriverCode: r.fastestLapCode,
+      fastestLapDriverCode: r.fastestLapDriverId,
       sprintTop8: r.hasSprint ? r.sprintTop8 : undefined,
     }));
     return simulateChampionshipWhatIf(
@@ -107,12 +109,12 @@ export function StandingsHubView() {
     );
   };
 
-  const setPositionDriver = (posIdx: number, newCode: string) => {
+  const setPositionDriver = (posIdx: number, newDriverId: string) => {
     updateCurrentSim((draft) => {
       const next = [...draft.top10];
-      const existingIdx = next.indexOf(newCode);
+      const existingIdx = next.indexOf(newDriverId);
       const displaced = next[posIdx];
-      next[posIdx] = newCode;
+      next[posIdx] = newDriverId;
       if (existingIdx !== -1 && existingIdx !== posIdx && displaced) {
         next[existingIdx] = displaced;
       }
@@ -122,7 +124,7 @@ export function StandingsHubView() {
 
   const addHypotheticalRace = () => {
     if (!standings || simRaces.length >= 5) return;
-    const defaultTop10 = standings.drivers.slice(0, 10).map((d) => d.code);
+    const defaultTop10 = standings.drivers.slice(0, 10).map((d) => d.driverId);
     const nextIdx = simRaces.length + 1;
     setSimRaces((prev) => [
       ...prev,
@@ -132,7 +134,7 @@ export function StandingsHubView() {
         top10: [...defaultTop10],
         hasSprint: false,
         sprintTop8: defaultTop10.slice(0, 8),
-        fastestLapCode: defaultTop10[0] ?? 'NOR',
+        fastestLapDriverId: defaultTop10[0] ?? '',
       },
     ]);
     setActiveSimIdx(simRaces.length);
@@ -146,23 +148,34 @@ export function StandingsHubView() {
 
   const applyPreset = (preset: 'title_flip' | 'p1_sweep' | 'reverse_top6') => {
     if (!standings) return;
-    const allCodes = standings.drivers.map((d) => d.code);
+    const allIds = standings.drivers.map((d) => d.driverId);
     const fillRest = (lead: string[]) => [
       ...lead,
-      ...allCodes.filter((c) => !lead.includes(c)),
+      ...allIds.filter((id) => !lead.includes(id)),
     ].slice(0, 10);
 
-    if (preset === 'title_flip' && allCodes.length >= 6) {
-      // P2 wins while P1 finishes P6!
-      const lead = [allCodes[1]!, allCodes[2]!, allCodes[3]!, allCodes[4]!, allCodes[5]!, allCodes[0]!];
-      updateCurrentSim((d) => ({ ...d, top10: fillRest(lead), fastestLapCode: allCodes[1]! }));
+    if (preset === 'title_flip' && allIds.length >= 6) {
+      const lead = [allIds[1]!, allIds[2]!, allIds[3]!, allIds[4]!, allIds[5]!, allIds[0]!];
+      updateCurrentSim((d) => ({ ...d, top10: fillRest(lead), fastestLapDriverId: allIds[1]! }));
     } else if (preset === 'p1_sweep') {
-      updateCurrentSim((d) => ({ ...d, top10: allCodes.slice(0, 10), fastestLapCode: allCodes[0]! }));
-    } else if (allCodes.length >= 6) {
-      const reversed = [...allCodes.slice(0, 6)].reverse();
-      updateCurrentSim((d) => ({ ...d, top10: fillRest(reversed), fastestLapCode: reversed[0]! }));
+      updateCurrentSim((d) => ({ ...d, top10: allIds.slice(0, 10), fastestLapDriverId: allIds[0]! }));
+    } else if (allIds.length >= 6) {
+      const reversed = [...allIds.slice(0, 6)].reverse();
+      updateCurrentSim((d) => ({ ...d, top10: fillRest(reversed), fastestLapDriverId: reversed[0]! }));
     }
   };
+
+  const filteredWdcDrivers = useMemo(() => {
+    if (!standings) return [];
+    const q = driverSearch.trim().toLowerCase();
+    if (!q) return standings.drivers;
+    return standings.drivers.filter(
+      (d) =>
+        d.code.toLowerCase().includes(q) ||
+        `${d.firstName} ${d.lastName}`.toLowerCase().includes(q) ||
+        d.constructorName.toLowerCase().includes(q)
+    );
+  }, [standings, driverSearch]);
 
   const activeRoundResult = useMemo(() => {
     if (!standings?.roundResults || standings.roundResults.length === 0) return null;
@@ -410,7 +423,7 @@ export function StandingsHubView() {
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
-                {currentSim.top10.map((code, idx) => (
+                {currentSim.top10.map((driverId, idx) => (
                   <div
                     key={idx}
                     className="metric-box"
@@ -425,11 +438,11 @@ export function StandingsHubView() {
                     <select
                       className="select-input"
                       style={{ flex: 1 }}
-                      value={code}
+                      value={driverId}
                       onChange={(e) => setPositionDriver(idx, e.target.value)}
                     >
                       {standings.drivers.map((d) => (
-                        <option key={`${standings.season}-${d.driverId}`} value={d.code}>
+                        <option key={`${standings.season}-${d.driverId}`} value={d.driverId}>
                           {d.code} — {d.firstName} {d.lastName} ({d.constructorName})
                         </option>
                       ))}
@@ -475,16 +488,19 @@ export function StandingsHubView() {
                 {awardFastestLap && (
                   <select
                     className="select-input"
-                    value={currentSim.fastestLapCode}
+                    value={currentSim.fastestLapDriverId}
                     onChange={(e) =>
-                      updateCurrentSim((d) => ({ ...d, fastestLapCode: e.target.value }))
+                      updateCurrentSim((d) => ({ ...d, fastestLapDriverId: e.target.value }))
                     }
                   >
-                    {currentSim.top10.map((c, idx) => (
-                      <option key={`${c}-${idx}`} value={c}>
-                        FL: {c}
-                      </option>
-                    ))}
+                    {currentSim.top10.map((id, idx) => {
+                      const drv = standings.drivers.find((d) => d.driverId === id);
+                      return (
+                        <option key={`${id}-${idx}`} value={id}>
+                          FL: {drv ? `${drv.code} (${drv.lastName})` : id}
+                        </option>
+                      );
+                    })}
                   </select>
                 )}
 
@@ -556,7 +572,7 @@ export function StandingsHubView() {
             <table className="data-table">
               <tbody>
                 {whatIfProjection.constructors.slice(0, 5).map((c) => (
-                  <tr key={c.constructorId}>
+                  <tr key={`${standings.season}-proj-c-${c.constructorId}`}>
                     <td className="mono" style={{ fontWeight: 700, width: 34 }}>{c.projectedPosition}</td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
@@ -590,7 +606,7 @@ export function StandingsHubView() {
               const total = Math.max(1, h.raceHeadToHead[0] + h.raceHeadToHead[1]);
               const pct1 = (h.raceHeadToHead[0] / total) * 100;
               return (
-                <div key={h.constructorId} className="metric-box">
+                <div key={`${standings.season}-h2h-${h.constructorId}`} className="metric-box">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                     <span className="display-font" style={{ fontWeight: 700, fontSize: 13 }}>
                       {h.constructorName}
@@ -601,7 +617,7 @@ export function StandingsHubView() {
                     <div>
                       <strong className="display-font" style={{ fontSize: 15 }}>{h.driver1Code}</strong>
                       <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                        Race {h.raceHeadToHead[0]} · Quali {h.qualiHeadToHead[0]}
+                        Race {h.raceHeadToHead[0]} · Grid {h.qualiHeadToHead[0]}
                       </div>
                     </div>
                     <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
@@ -610,7 +626,7 @@ export function StandingsHubView() {
                     <div style={{ textAlign: 'right' }}>
                       <strong className="display-font" style={{ fontSize: 15 }}>{h.driver2Code}</strong>
                       <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                        Race {h.raceHeadToHead[1]} · Quali {h.qualiHeadToHead[1]}
+                        Race {h.raceHeadToHead[1]} · Grid {h.qualiHeadToHead[1]}
                       </div>
                     </div>
                   </div>
@@ -635,10 +651,25 @@ export function StandingsHubView() {
         <div className="split-grid">
           {/* WDC or WCC Standings Table */}
           <section className="panel">
-            <div className="panel-header">
+            <div className="panel-header" style={{ flexWrap: 'wrap' }}>
               <h2 className="panel-title">
-                {activeTab === 'wdc' ? 'World Drivers Championship (WDC)' : 'World Constructors Championship (WCC)'}
+                {activeTab === 'wdc'
+                  ? `World Drivers Championship (${filteredWdcDrivers.length})`
+                  : 'World Constructors Championship (WCC)'}
               </h2>
+              {activeTab === 'wdc' && (
+                <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                  <Search size={12} color="#647084" style={{ position: 'absolute', left: 8, pointerEvents: 'none' }} />
+                  <input
+                    type="text"
+                    className="text-input"
+                    style={{ paddingLeft: 25, width: 165, fontSize: 11.5 }}
+                    placeholder="Search driver or team…"
+                    value={driverSearch}
+                    onChange={(e) => setDriverSearch(e.target.value)}
+                  />
+                </div>
+              )}
             </div>
 
             {activeTab === 'wdc' ? (
@@ -657,7 +688,7 @@ export function StandingsHubView() {
                     </tr>
                   </thead>
                   <tbody>
-                    {standings.drivers.map((d) => (
+                    {filteredWdcDrivers.map((d) => (
                       <tr key={`${standings.season}-${d.driverId}`}>
                         <td className="mono" style={{ fontWeight: 700 }}>{d.position}</td>
                         <td>

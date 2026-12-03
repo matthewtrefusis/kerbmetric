@@ -446,7 +446,37 @@ export function buildTimingTowerFromOpenF1(input: {
     });
   }
 
-  entries.sort((a, b) => a.position - b.position || a.driverNumber - b.driverNumber);
+  entries.sort((a, b) => a.position - b.position || (a.bestLapSeconds ?? 9999) - (b.bestLapSeconds ?? 9999) || a.driverNumber - b.driverNumber);
+
+  // For Qualifying / Practice sessions where OpenF1 /intervals is empty,
+  // derive accurate Gap to Pole and Interval to Ahead from best lap times.
+  const hasAnyIntervalGaps = entries.some((e) => e.position > 1 && e.gapSeconds !== null);
+  if (!hasAnyIntervalGaps && overallBestLap !== null && entries.length > 1) {
+    // Re-order by bestLapSeconds if positions were missing (99)
+    if (entries.every((e) => e.position === 99)) {
+      entries.sort((a, b) => (a.bestLapSeconds ?? 9999) - (b.bestLapSeconds ?? 9999));
+      entries.forEach((e, i) => {
+        e.position = i + 1;
+      });
+    }
+    const poleLap = entries[0]?.bestLapSeconds ?? overallBestLap;
+    entries.forEach((entry, idx) => {
+      if (idx === 0) {
+        entry.gapToLeader = 'POLE';
+        entry.intervalToAhead = '—';
+        entry.gapSeconds = 0;
+        entry.intervalSeconds = 0;
+      } else if (entry.bestLapSeconds !== null && poleLap !== null) {
+        const diffPole = Math.max(0, entry.bestLapSeconds - poleLap);
+        const prevBest = entries[idx - 1]?.bestLapSeconds;
+        const diffPrev = prevBest !== null && prevBest !== undefined ? Math.max(0, entry.bestLapSeconds - prevBest) : diffPole;
+        entry.gapSeconds = Number(diffPole.toFixed(3));
+        entry.intervalSeconds = Number(diffPrev.toFixed(3));
+        entry.gapToLeader = `+${diffPole.toFixed(3)}`;
+        entry.intervalToAhead = `+${diffPrev.toFixed(3)}`;
+      }
+    });
+  }
 
   const fastestDriver =
     overallBestLapDriver !== null ? driverMap.get(overallBestLapDriver)?.name_acronym ?? null : null;

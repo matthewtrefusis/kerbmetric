@@ -20,8 +20,17 @@ function formatSessionTime(iso: string, mode: 'local' | 'utc' | 'track'): string
 }
 
 export function CalendarExplorerView() {
-  const { client, platform, preferences, updatePreferences, showToast, startLoading } = useApex();
-  const [season, setSeason] = useState<number>(2026);
+  const {
+    client,
+    platform,
+    preferences,
+    updatePreferences,
+    showToast,
+    startLoading,
+    selectedSeason: season,
+    setSelectedSeason: setSeason,
+    setActiveView,
+  } = useApex();
   const [calendar, setCalendar] = useState<CalendarResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedRace, setSelectedRace] = useState<RaceWeekend | null>(null);
@@ -159,6 +168,15 @@ export function CalendarExplorerView() {
               {calendar.races[0]?.date ?? ''} → {calendar.races[calendar.races.length - 1]?.date ?? ''} · Click any round to inspect circuit profile & winner
             </div>
           </div>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setActiveView('standings')}
+          >
+            <Trophy size={14} />
+            View {season} Standings →
+          </button>
         </div>
       ) : null}
 
@@ -229,7 +247,7 @@ export function CalendarExplorerView() {
                   const isSelected = selectedRace?.round === race.round;
                   return (
                     <tr
-                      key={race.round}
+                      key={`${season}-r${race.round}`}
                       onClick={() => setSelectedRace(race)}
                       style={{
                         cursor: 'pointer',

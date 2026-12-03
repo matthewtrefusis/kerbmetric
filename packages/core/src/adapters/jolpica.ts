@@ -383,7 +383,9 @@ export function buildChampionshipProgression(
       constructorName: string;
       teamColor: string;
       drivers: Set<string>;
-      wins: Map<string, number>;
+      raceWins: Map<string, number>;
+      qualiWins: Map<string, number>;
+      driverIds: Map<string, string>;
     }
   >();
 
@@ -393,7 +395,7 @@ export function buildChampionshipProgression(
     const results = race.Results ?? [];
     if (results.length === 0) continue;
 
-    const roundPosByTeam = new Map<string, Array<{ code: string; pos: number }>>();
+    const roundPosByTeam = new Map<string, Array<{ code: string; pos: number; grid: number }>>();
 
     for (const res of results) {
       const driverId = res.Driver.driverId;
@@ -401,6 +403,7 @@ export function buildChampionshipProgression(
       const cid = res.Constructor.constructorId;
       const pts = Number(res.points) || 0;
       const pos = Number(res.position) || 99;
+      const grid = Number(res.grid ?? 0);
 
       cumulativeDriver.set(driverId, (cumulativeDriver.get(driverId) ?? 0) + pts);
       cumulativeConstructor.set(cid, (cumulativeConstructor.get(cid) ?? 0) + pts);
@@ -416,7 +419,7 @@ export function buildChampionshipProgression(
       finishesByDriver.set(driverId, arr);
 
       const teamArr = roundPosByTeam.get(cid) ?? [];
-      teamArr.push({ code, pos });
+      teamArr.push({ code, pos, grid });
       roundPosByTeam.set(cid, teamArr);
 
       if (!h2hBuckets.has(cid)) {
@@ -424,18 +427,28 @@ export function buildChampionshipProgression(
           constructorName: res.Constructor.name,
           teamColor: getConstructorColor(cid),
           drivers: new Set(),
-          wins: new Map(),
+          raceWins: new Map(),
+          qualiWins: new Map(),
+          driverIds: new Map(),
         });
       }
-      h2hBuckets.get(cid)!.drivers.add(code);
+      const bucket = h2hBuckets.get(cid)!;
+      bucket.drivers.add(code);
+      bucket.driverIds.set(code, driverId);
     }
 
     for (const [cid, pair] of roundPosByTeam.entries()) {
       if (pair.length >= 2) {
-        pair.sort((a, b) => a.pos - b.pos);
-        const winner = pair[0]!.code;
         const bucket = h2hBuckets.get(cid)!;
-        bucket.wins.set(winner, (bucket.wins.get(winner) ?? 0) + 1);
+        const byRace = [...pair].sort((a, b) => a.pos - b.pos);
+        const raceWinner = byRace[0]!.code;
+        bucket.raceWins.set(raceWinner, (bucket.raceWins.get(raceWinner) ?? 0) + 1);
+
+        const withGrid = pair.filter((p) => p.grid > 0).sort((a, b) => a.grid - b.grid);
+        if (withGrid.length >= 2) {
+          const qualiWinner = withGrid[0]!.code;
+          bucket.qualiWins.set(qualiWinner, (bucket.qualiWins.get(qualiWinner) ?? 0) + 1);
+        }
       }
     }
 
@@ -473,10 +486,14 @@ export function buildChampionshipProgression(
     const drivers = [...bucket.drivers].slice(0, 2);
     if (drivers.length === 2) {
       const [d1, d2] = drivers as [string, string];
-      const w1 = bucket.wins.get(d1) ?? 0;
-      const w2 = bucket.wins.get(d2) ?? 0;
-      const pts1 = cumulativeDriver.get(d1) ?? 0;
-      const pts2 = cumulativeDriver.get(d2) ?? 0;
+      const w1 = bucket.raceWins.get(d1) ?? 0;
+      const w2 = bucket.raceWins.get(d2) ?? 0;
+      const q1 = bucket.qualiWins.get(d1) ?? 0;
+      const q2 = bucket.qualiWins.get(d2) ?? 0;
+      const id1 = bucket.driverIds.get(d1) ?? d1;
+      const id2 = bucket.driverIds.get(d2) ?? d2;
+      const pts1 = cumulativeDriver.get(id1) ?? 0;
+      const pts2 = cumulativeDriver.get(id2) ?? 0;
       headToHead.push({
         constructorId: cid,
         constructorName: bucket.constructorName,
@@ -484,7 +501,7 @@ export function buildChampionshipProgression(
         driver1Code: d1,
         driver2Code: d2,
         raceHeadToHead: [w1, w2],
-        qualiHeadToHead: [w1, w2],
+        qualiHeadToHead: q1 + q2 > 0 ? [q1, q2] : [w1, w2],
         pointsDelta: pts1 - pts2,
       });
     }

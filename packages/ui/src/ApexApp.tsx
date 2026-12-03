@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Activity, Calendar, Cpu, Database, Loader2, SlidersHorizontal, Trophy } from 'lucide-react';
 import type { ApexDataClient } from '@apextelemetry/core';
 import { ApexProvider, type AppView, type PlatformBridge, useApex } from './context/ApexContext.js';
@@ -7,15 +7,29 @@ import { TelemetryStudioView } from './components/TelemetryStudioView.js';
 import { StandingsHubView } from './components/StandingsHubView.js';
 import { CalendarExplorerView } from './components/CalendarExplorerView.js';
 
-const NAV_ITEMS: Array<{ id: AppView; label: string; icon: React.ComponentType<{ size?: number }> }> = [
-  { id: 'live', label: 'Command Center', icon: Activity },
-  { id: 'telemetry', label: 'Telemetry Studio', icon: SlidersHorizontal },
-  { id: 'standings', label: 'Championship Hub', icon: Trophy },
-  { id: 'calendar', label: 'Schedule & Circuits', icon: Calendar },
+const NAV_ITEMS: Array<{ id: AppView; label: string; shortcut: string; icon: React.ComponentType<{ size?: number }> }> = [
+  { id: 'live', label: 'Command Center', shortcut: '1', icon: Activity },
+  { id: 'telemetry', label: 'Telemetry Studio', shortcut: '2', icon: SlidersHorizontal },
+  { id: 'standings', label: 'Championship Hub', shortcut: '3', icon: Trophy },
+  { id: 'calendar', label: 'Schedule & Circuits', shortcut: '4', icon: Calendar },
 ];
 
 function ApexShell() {
   const { activeView, setActiveView, platform, cacheStats, toast, activeLoadingLabel } = useApex();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const matched = NAV_ITEMS.find((item) => item.shortcut === e.key);
+      if (matched) {
+        setActiveView(matched.id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setActiveView]);
 
   return (
     <div className="apex-shell">
@@ -29,13 +43,14 @@ function ApexShell() {
         </div>
 
         <nav className="apex-nav" aria-label="Primary navigation">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+          {NAV_ITEMS.map(({ id, label, shortcut, icon: Icon }) => (
             <button
               key={id}
               id={`nav-${id}`}
               type="button"
               className={`apex-nav-btn ${activeView === id ? 'active' : ''}`}
               onClick={() => setActiveView(id)}
+              title={`${label} (Press ${shortcut})`}
             >
               <Icon size={14} />
               {label}

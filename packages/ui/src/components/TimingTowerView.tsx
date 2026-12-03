@@ -9,6 +9,8 @@ import {
   Play,
   Radio,
   RotateCcw,
+  Search,
+  Star,
   Thermometer,
   Wind,
 } from 'lucide-react';
@@ -62,7 +64,15 @@ const MINI_SECTOR_COLORS: Record<'purple' | 'green' | 'yellow' | 'pit' | 'none',
 };
 
 export function TimingTowerView() {
-  const { client, platform, openTelemetryComparison, preferences, showToast, startLoading } = useApex();
+  const {
+    client,
+    platform,
+    openTelemetryComparison,
+    preferences,
+    updatePreferences,
+    showToast,
+    startLoading,
+  } = useApex();
 
   const [sessionYear, setSessionYear] = useState<number>(2026);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -71,6 +81,10 @@ export function TimingTowerView() {
   const [stintsData, setStintsData] = useState<StintAnalysisResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedDriver, setSelectedDriver] = useState<number | null>(null);
+
+  // Driver / compound filtering
+  const [driverQuery, setDriverQuery] = useState<string>('');
+  const [compoundFilter, setCompoundFilter] = useState<TireCompound | 'ALL'>('ALL');
 
   // Replay simulation / real-GP lap scrubber controls
   const [scrubLap, setScrubLap] = useState<number | undefined>(undefined);
@@ -99,8 +113,9 @@ export function TimingTowerView() {
     };
   }, [client, sessionYear, startLoading]);
 
-  // Fetch snapshot whenever session or scrubLap changes
+  // Fetch snapshot ONLY after selectedSessionKey resolves (eliminates initial double-fetch!)
   useEffect(() => {
+    if (selectedSessionKey === undefined) return;
     let active = true;
     setLoading(true);
     const stop = startLoading(
@@ -123,13 +138,12 @@ export function TimingTowerView() {
     };
   }, [client, selectedSessionKey, scrubLap, startLoading]);
 
-  // Fetch full tire stints for TyreStrategyGantt whenever sessionKey changes
-  const activeKeyForStints = selectedSessionKey ?? snapshot?.session.sessionKey;
+  // Fetch full tire stints for TyreStrategyGantt whenever selectedSessionKey changes
   useEffect(() => {
-    if (!activeKeyForStints) return;
+    if (selectedSessionKey === undefined) return;
     let active = true;
     client
-      .getStintAnalysis(activeKeyForStints)
+      .getStintAnalysis(selectedSessionKey)
       .then((res) => {
         if (active) setStintsData(res);
       })
@@ -137,7 +151,7 @@ export function TimingTowerView() {
     return () => {
       active = false;
     };
-  }, [client, activeKeyForStints]);
+  }, [client, selectedSessionKey]);
 
   // Subscribe to SSE live updates when on Web and session is live
   useEffect(() => {
@@ -148,9 +162,32 @@ export function TimingTowerView() {
     return unsubscribe;
   }, [client, selectedSessionKey, snapshot?.mode]);
 
+  const isQualifyingSession =
+    snapshot?.session.sessionType === 'Qualifying' ||
+    (snapshot?.session.sessionName.toLowerCase().includes('qualifying') ?? false);
+
+  // Spacebar shortcut to play/pause Race replay
+  useEffect(() => {
+    if (isQualifyingSession) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+      e.preventDefault();
+      setIsPlaying((p) => {
+        if (!p && (scrubLap === undefined || scrubLap >= (snapshot?.totalLaps ?? 52))) {
+          setScrubLap(1);
+        }
+        return !p;
+      });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isQualifyingSession, scrubLap, snapshot?.totalLaps]);
+
   // Replay playback ticker (works for both real OpenF1 races and offline replay!)
   useEffect(() => {
-    if (!isPlaying || !snapshot) return;
+    if (!isPlaying || !snapshot || isQualifyingSession) return;
     const intervalMs = Math.max(350, Math.round(1400 / playSpeed));
     const timer = setInterval(() => {
       setScrubLap((prev) => {
@@ -164,7 +201,7 @@ export function TimingTowerView() {
       });
     }, intervalMs);
     return () => clearInterval(timer);
-  }, [isPlaying, playSpeed, snapshot]);
+  }, [isPlaying, playSpeed, snapshot, isQualifyingSession]);
 
   // Sync Desktop System Tray & fire native alert on Red Flag / Safety Car transitions
   useEffect(() => {
@@ -195,6 +232,41 @@ export function TimingTowerView() {
     }
     prevTrackStatus.current = snapshot.trackStatus;
   }, [snapshot, platform, preferences.notifyRedFlag]);
+
+  const filteredTimingTower = useMemo<TimingTowerEntry[]>(() => {
+    if (!snapshot) return [];
+    const q = driverQuery.trim().toLowerCase();
+    return snapshot.timingTower.filter((e) => {
+      if (compoundFilter !== 'ALL' && e.tireCompound !== compoundFilter) return false;
+      if (!q) return true;
+      return (
+        e.driverCode.toLowerCase().includes(q) ||
+        e.fullName.toLowerCase().includes(q) ||
+        e.teamName.toLowerCase().includes(q) ||
+        String(e.driverNumber) === q
+      );
+    });
+  }, [snapshot, driverQuery, compoundFilter]);
+
+  const sessionInsights = useMemo(() => {
+    if (!snapshot || snapshot.timingTower.length === 0) return null;
+    const totalPits = snapshot.timingTower.reduce((acc, e) => acc + e.pitStops, 0);
+    const compoundCounts = new Map<TireCompound, number>();
+    for (const e of snapshot.timingTower) {
+      compoundCounts.set(e.tireCompound, (compoundCounts.get(e.tireCompound) ?? 0) + 1);
+    }
+    const leader = snapshot.timingTower[0]!;
+    const runnerUp = snapshot.timingTower[1];
+    return {
+      leader,
+      runnerUp,
+      totalPits,
+      softCount: compoundCounts.get('SOFT') ?? 0,
+      mediumCount: compoundCounts.get('MEDIUM') ?? 0,
+      hardCount: compoundCounts.get('HARD') ?? 0,
+      wetCount: (compoundCounts.get('INTERMEDIATE') ?? 0) + (compoundCounts.get('WET') ?? 0),
+    };
+  }, [snapshot]);
 
   const filteredRaceControl = useMemo<RaceControlMessage[]>(() => {
     if (!snapshot) return [];
@@ -227,6 +299,7 @@ export function TimingTowerView() {
     const compareAgainst = entry.driverNumber === leaderNum ? secondNum : leaderNum;
     openTelemetryComparison({
       sessionKey: snapshot?.session.sessionKey ?? selectedSessionKey ?? 0,
+      sessionYear: snapshot?.session.year ?? sessionYear,
       driver1: entry.driverNumber,
       driver2: compareAgainst,
       lap1: undefined,
@@ -305,139 +378,225 @@ export function TimingTowerView() {
           </div>
         </div>
 
-        {/* Row 2: Dedicated Lap-by-Lap Replay Playback Bar */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: 10,
-            padding: '8px 14px',
-            background: 'rgba(255, 255, 255, 0.015)',
-          }}
-        >
-          <span
-            className="display-font"
-            style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.06em' }}
-          >
-            LAP REPLAY
-          </span>
-
-          <button
-            id="replay-play-btn"
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => {
-              setIsPlaying((p) => {
-                if (!p && (scrubLap === undefined || scrubLap >= (snapshot?.totalLaps ?? 52))) {
-                  setScrubLap(1);
-                }
-                return !p;
-              });
-            }}
-            title={isPlaying ? 'Pause Replay' : 'Play Lap-by-Lap Replay'}
-          >
-            {isPlaying ? <Pause size={13} /> : <Play size={13} />}
-            {isPlaying ? 'Pause' : 'Play'}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-sm btn-icon"
-            onClick={() => {
-              setIsPlaying(false);
-              setScrubLap(1);
-            }}
-            title="Jump to Lap 1"
-          >
-            <RotateCcw size={13} />
-          </button>
-
-          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>L1</span>
-          <input
-            id="replay-lap-slider"
-            type="range"
-            className="range-slider"
-            min={1}
-            max={snapshot?.totalLaps ?? 52}
-            value={scrubLap ?? snapshot?.currentLap ?? 1}
-            onChange={(e) => {
-              setIsPlaying(false);
-              setScrubLap(Number(e.target.value));
-            }}
-          />
-          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-            L{snapshot?.totalLaps ?? 52}
-          </span>
-
-          <span
-            className="mono"
+        {/* Row 2: Dedicated Lap-by-Lap Replay Playback Bar (Race/Sprint) or Qualifying Info Strip */}
+        {isQualifyingSession ? (
+          <div
             style={{
-              fontSize: 12,
-              fontWeight: 700,
-              minWidth: 82,
-              textAlign: 'center',
-              padding: '3px 8px',
-              background: 'var(--bg-inset)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 4,
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '8px 14px',
+              background: 'rgba(255, 255, 255, 0.015)',
+              fontSize: 11.5,
+              color: 'var(--text-secondary)',
             }}
           >
-            LAP {snapshot?.currentLap ?? scrubLap ?? 1}/{snapshot?.totalLaps ?? 52}
-          </span>
-
-          <select
-            aria-label="Replay speed"
-            className="select-input mono"
-            value={playSpeed}
-            onChange={(e) => setPlaySpeed(Number(e.target.value))}
+            <span>
+              <strong className="display-font" style={{ color: 'var(--text-primary)', marginRight: 8 }}>
+                QUALIFYING CLASSIFICATION
+              </strong>
+              Sorted by fastest session lap · Gaps computed directly against Pole Position
+            </span>
+            {snapshot?.fastestLapDriverCode && (
+              <span className="mono" style={{ color: 'var(--timing-purple)', fontWeight: 700 }}>
+                POLE: {snapshot.fastestLapDriverCode} · {formatLapTime(snapshot.fastestLapSeconds)}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 10,
+              padding: '8px 14px',
+              background: 'rgba(255, 255, 255, 0.015)',
+            }}
           >
-            <option value={1}>1×</option>
-            <option value={2}>2×</option>
-            <option value={5}>5×</option>
-            <option value={10}>10×</option>
-          </select>
+            <span
+              className="display-font"
+              style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.06em' }}
+            >
+              LAP REPLAY
+            </span>
 
-          {scrubLap !== undefined && snapshot && scrubLap < snapshot.totalLaps && (
+            <button
+              id="replay-play-btn"
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                setIsPlaying((p) => {
+                  if (!p && (scrubLap === undefined || scrubLap >= (snapshot?.totalLaps ?? 52))) {
+                    setScrubLap(1);
+                  }
+                  return !p;
+                });
+              }}
+              title={isPlaying ? 'Pause Replay (Space)' : 'Play Lap-by-Lap Replay (Space)'}
+            >
+              {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+              {isPlaying ? 'Pause' : 'Play'}
+            </button>
+
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm btn-icon"
               onClick={() => {
                 setIsPlaying(false);
-                setScrubLap(undefined);
+                setScrubLap(1);
+              }}
+              title="Jump to Lap 1"
+            >
+              <RotateCcw size={13} />
+            </button>
+
+            <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>L1</span>
+            <input
+              id="replay-lap-slider"
+              type="range"
+              className="range-slider"
+              min={1}
+              max={snapshot?.totalLaps ?? 52}
+              value={scrubLap ?? snapshot?.currentLap ?? 1}
+              onChange={(e) => {
+                setIsPlaying(false);
+                setScrubLap(Number(e.target.value));
+              }}
+            />
+            <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+              L{snapshot?.totalLaps ?? 52}
+            </span>
+
+            <span
+              className="mono"
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                minWidth: 82,
+                textAlign: 'center',
+                padding: '3px 8px',
+                background: 'var(--bg-inset)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 4,
               }}
             >
-              Final Result
-            </button>
-          )}
-        </div>
+              LAP {snapshot?.currentLap ?? scrubLap ?? 1}/{snapshot?.totalLaps ?? 52}
+            </span>
+
+            <select
+              aria-label="Replay speed"
+              className="select-input mono"
+              value={playSpeed}
+              onChange={(e) => setPlaySpeed(Number(e.target.value))}
+            >
+              <option value={1}>1×</option>
+              <option value={2}>2×</option>
+              <option value={5}>5×</option>
+              <option value={10}>10×</option>
+            </select>
+
+            {scrubLap !== undefined && snapshot && scrubLap < snapshot.totalLaps && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setIsPlaying(false);
+                  setScrubLap(undefined);
+                }}
+              >
+                Final Result
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Quick Session Insights Ribbon */}
+      {sessionInsights && (
+        <div className="kpi-strip">
+          <div className="metric-box">
+            <div className="metric-label">{isQualifyingSession ? 'Pole Position' : 'Race Leader'}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 3 }}>
+              <span className="team-stripe" style={{ background: sessionInsights.leader.teamColor, height: 18 }} />
+              <strong className="display-font" style={{ fontSize: 16 }}>
+                {sessionInsights.leader.driverCode}
+              </strong>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                {sessionInsights.runnerUp ? `P2 ${sessionInsights.runnerUp.driverCode} (${sessionInsights.runnerUp.gapToLeader})` : ''}
+              </span>
+            </div>
+          </div>
+
+          <div className="metric-box">
+            <div className="metric-label">Session Fastest Lap</div>
+            <div className="mono" style={{ fontSize: 15, fontWeight: 700, color: 'var(--timing-purple)', marginTop: 2 }}>
+              {snapshot?.fastestLapDriverCode ?? '—'} · {formatLapTime(snapshot?.fastestLapSeconds)}
+            </div>
+          </div>
+
+          <div className="metric-box">
+            <div className="metric-label">Current Compound Split</div>
+            <div className="mono" style={{ fontSize: 12.5, marginTop: 4, display: 'flex', gap: 10 }}>
+              <span style={{ color: 'var(--tire-soft)' }}>S:{sessionInsights.softCount}</span>
+              <span style={{ color: 'var(--tire-medium)' }}>M:{sessionInsights.mediumCount}</span>
+              <span style={{ color: 'var(--tire-hard)' }}>H:{sessionInsights.hardCount}</span>
+              {sessionInsights.wetCount > 0 && (
+                <span style={{ color: 'var(--tire-inter)' }}>W:{sessionInsights.wetCount}</span>
+              )}
+            </div>
+          </div>
+
+          <div className="metric-box">
+            <div className="metric-label">Total Pit Stops</div>
+            <div className="metric-value" style={{ fontSize: 16 }}>
+              {sessionInsights.totalPits} <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>stops across {snapshot?.timingTower.length} cars</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Pit-Wall Command Grid */}
       <div className="command-grid">
         {/* Left: Virtualized Live Timing Tower */}
         <section className="panel">
-          <div className="panel-header">
+          <div className="panel-header" style={{ flexWrap: 'wrap' }}>
             <h2 className="panel-title">
               <Activity size={15} color="#E10600" />
               Live Timing Tower
-              {snapshot?.fastestLapDriverCode && snapshot.fastestLapSeconds && (
-                <span
-                  className="mono"
-                  style={{
-                    marginLeft: 8,
-                    fontSize: 11,
-                    color: 'var(--timing-purple)',
-                    fontWeight: 600,
-                  }}
-                >
-                  FL {snapshot.fastestLapDriverCode} · {formatLapTime(snapshot.fastestLapSeconds)}
-                </span>
-              )}
+              <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
+                ({filteredTimingTower.length}/{snapshot?.timingTower.length ?? 0})
+              </span>
             </h2>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              Click any driver row to open Telemetry Comparison
-            </span>
+
+            {/* Driver Search & Compound Filter */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                <Search size={12} color="#647084" style={{ position: 'absolute', left: 8, pointerEvents: 'none' }} />
+                <input
+                  type="text"
+                  className="text-input"
+                  style={{ paddingLeft: 25, width: 148, fontSize: 11.5 }}
+                  placeholder="Filter driver / team…"
+                  value={driverQuery}
+                  onChange={(e) => setDriverQuery(e.target.value)}
+                />
+              </div>
+
+              {(['ALL', 'SOFT', 'MEDIUM', 'HARD', 'INTERMEDIATE'] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`btn btn-sm ${compoundFilter === c ? 'btn-primary' : ''}`}
+                  onClick={() => setCompoundFilter(c)}
+                  style={{ padding: '3px 7px', fontSize: 10.5 }}
+                >
+                  {c === 'ALL' ? 'All' : c === 'INTERMEDIATE' ? 'Int' : c[0]}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div style={{ overflowX: 'auto' }}>
@@ -472,14 +631,19 @@ export function TimingTowerView() {
                     />
                   )}
                   <VirtualList
-                    items={snapshot?.timingTower ?? []}
+                    items={filteredTimingTower}
                     rowHeight={44}
-                    height={Math.min(792, Math.max(400, (snapshot?.timingTower.length ?? 20) * 44))}
+                    height={Math.min(792, Math.max(260, Math.max(filteredTimingTower.length, 6) * 44))}
                     getKey={(item) => item.driverNumber}
-                    renderRow={(entry) => (
+                    renderRow={(entry) => {
+                      const isFavorite = entry.driverCode === preferences.favoriteDriverCode;
+                      return (
                     <div
                       className={`tower-row ${selectedDriver === entry.driverNumber ? 'selected' : ''}`}
-                      style={{ height: 44 }}
+                      style={{
+                        height: 44,
+                        background: isFavorite ? 'rgba(250, 204, 21, 0.06)' : undefined,
+                      }}
                       onClick={() => handleRowCompare(entry)}
                     >
                       <div className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
@@ -510,12 +674,32 @@ export function TimingTowerView() {
                             }}
                           />
                         )}
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                             <span className="driver-code">{entry.driverCode}</span>
                             <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
                               #{entry.driverNumber}
                             </span>
+                            <button
+                              type="button"
+                              aria-label={`Favorite ${entry.driverCode}`}
+                              title={isFavorite ? 'Favorite driver' : 'Set as favorite driver'}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                updatePreferences({ favoriteDriverCode: entry.driverCode });
+                                showToast(`Pinned ${entry.driverCode} as favorite driver`);
+                              }}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                padding: 0,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                color: isFavorite ? '#FACC15' : 'rgba(255,255,255,0.18)',
+                              }}
+                            >
+                              <Star size={11} fill={isFavorite ? '#FACC15' : 'none'} />
+                            </button>
                           </div>
                           <div className="driver-sub">{entry.teamName}</div>
                         </div>
@@ -615,8 +799,9 @@ export function TimingTowerView() {
                         )}
                       </div>
                     </div>
-                  )}
-                />
+                      );
+                    }}
+                  />
                 </div>
               )}
             </div>

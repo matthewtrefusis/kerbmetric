@@ -38,7 +38,7 @@ const COMPOUND_COLORS: Record<TireCompound, string> = {
 export function TelemetryStudioView() {
   const { client, platform, telemetryParams, openTelemetryComparison, buildShareUrl, showToast, startLoading } = useApex();
 
-  const [sessionYear, setSessionYear] = useState<number>(2026);
+  const [sessionYear, setSessionYear] = useState<number>(telemetryParams.sessionYear ?? 2026);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [comparison, setComparison] = useState<TelemetryComparisonResponse | null>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(true);
@@ -47,6 +47,12 @@ export function TelemetryStudioView() {
   const [hideOutliers, setHideOutliers] = useState(true);
   const [stintDriverFilter, setStintDriverFilter] = useState<'COMPARED' | 'ALL'>('COMPARED');
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (telemetryParams.sessionYear && telemetryParams.sessionYear !== sessionYear) {
+      setSessionYear(telemetryParams.sessionYear);
+    }
+  }, [telemetryParams.sessionYear, sessionYear]);
 
   useEffect(() => {
     let active = true;
@@ -73,6 +79,13 @@ export function TelemetryStudioView() {
       .then((res) => {
         if (!active) return;
         setComparison(res);
+        const yearMatch = /^(\d{4})\b/.exec(res.sessionName);
+        if (yearMatch) {
+          const parsedYear = Number(yearMatch[1]);
+          if (parsedYear >= 2023 && parsedYear <= 2026) {
+            setSessionYear(parsedYear);
+          }
+        }
         setLoadingTelemetry(false);
       })
       .catch(() => {

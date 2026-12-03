@@ -10,6 +10,7 @@ export type AppView = 'live' | 'telemetry' | 'standings' | 'calendar';
 
 export interface TelemetryRouteParams {
   sessionKey: number;
+  sessionYear?: number;
   driver1: number;
   driver2: number;
   lap1?: number;
@@ -31,6 +32,8 @@ interface ApexContextValue {
   platform: PlatformBridge;
   activeView: AppView;
   setActiveView: (view: AppView) => void;
+  selectedSeason: number;
+  setSelectedSeason: (season: number) => void;
   telemetryParams: TelemetryRouteParams;
   openTelemetryComparison: (params: Partial<TelemetryRouteParams>) => void;
   preferences: UserPreferences;
@@ -125,6 +128,7 @@ export function ApexProvider({
 }) {
   const initial = useMemo(() => readInitialRoute(), []);
   const [activeView, setActiveViewState] = useState<AppView>(initial.view);
+  const [selectedSeason, setSelectedSeason] = useState<number>(2026);
   const [telemetryParams, setTelemetryParams] = useState<TelemetryRouteParams>(initial.telemetry);
   const [preferences, setPreferences] = useState<UserPreferences>(() => {
     if (typeof window === 'undefined') return DEFAULT_PREFERENCES;
@@ -256,6 +260,8 @@ export function ApexProvider({
       platform,
       activeView,
       setActiveView,
+      selectedSeason,
+      setSelectedSeason,
       telemetryParams,
       openTelemetryComparison,
       preferences,
@@ -273,6 +279,7 @@ export function ApexProvider({
       platform,
       activeView,
       setActiveView,
+      selectedSeason,
       telemetryParams,
       openTelemetryComparison,
       preferences,

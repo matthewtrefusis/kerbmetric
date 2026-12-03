@@ -9,6 +9,7 @@ import {
   DEFAULT_PREFERENCES,
   getCircuitMetadata,
   JolpicaAdapter,
+  MemoryCacheStore,
   OpenF1Adapter,
   REPLAY_SESSIONS,
   type CacheStats,
@@ -19,11 +20,12 @@ import type { WorkerEnv } from './types.js';
 
 export function createWorkerApp() {
   const app = new Hono<{ Bindings: WorkerEnv }>();
+  const isolateL1Cache = new MemoryCacheStore(350);
 
   app.use('/api/*', cors());
 
   const makeAdapters = (env: WorkerEnv) => {
-    const cache = new CloudflareMultiTierCache(env);
+    const cache = new CloudflareMultiTierCache(env, isolateL1Cache);
     return {
       cache,
       openf1: new OpenF1Adapter({ cache }),
