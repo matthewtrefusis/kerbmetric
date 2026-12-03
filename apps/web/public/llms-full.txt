@@ -2,7 +2,7 @@
 
 > KerbMetric is a cross-platform Formula 1 pit-wall telemetry and analytics suite running on Cloudflare Workers (Hono, Edge Cache API, KV, D1, Durable Objects) and Tauri v2 (Rust, SQLite, System Tray, Native Notifications).
 
-- **Live Web App:** https://kerbmetric.com/
+- **Live Web App:** https://kerbmetric.matthewtrefusis.com/
 - **GitHub Repository:** https://github.com/matthewtrefusis/kerbmetric
 - **Desktop Releases:** https://github.com/matthewtrefusis/kerbmetric/releases/latest
 
@@ -17,7 +17,7 @@
 
 ## Public HTTP API Reference
 
-Base URL: `https://kerbmetric.com`
+Base URL: `https://kerbmetric.matthewtrefusis.com`
 
 | Endpoint | Query / Path Params | Description |
 | --- | --- | --- |

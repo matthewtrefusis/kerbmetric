@@ -3,10 +3,9 @@ main = "src/worker/index.ts"
 compatibility_date = "2025-07-18"
 compatibility_flags = ["nodejs_compat"]
 
-# Production Worker — served exclusively on kerbmetric.com (dev stays on *.workers.dev)
+# Production Worker — served exclusively on kerbmetric.matthewtrefusis.com (dev stays on *.workers.dev)
 routes = [
-  { pattern = "kerbmetric.com", custom_domain = true },
-  { pattern = "www.kerbmetric.com", custom_domain = true }
+  { pattern = "kerbmetric.matthewtrefusis.com", custom_domain = true }
 ]
 workers_dev = false
 
