@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calculator, RefreshCw, Trophy, Users } from 'lucide-react';
+import { Calculator, Flag, Plus, RefreshCw, Trash2, Trophy, Users } from 'lucide-react';
 import {
   RACE_POINTS_TABLE,
   simulateChampionshipWhatIf,
+  SPRINT_POINTS_TABLE,
   type StandingsResponse,
   type WhatIfRaceInput,
 } from '@apextelemetry/core';
@@ -10,20 +11,28 @@ import { useApex } from '../context/ApexContext.js';
 import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
 import { SeasonPicker } from './SeasonPicker.js';
 
+interface SimRaceDraft {
+  id: string;
+  label: string;
+  top10: string[];
+  hasSprint: boolean;
+  sprintTop8: string[];
+  fastestLapCode: string;
+}
+
 export function StandingsHubView() {
   const { client, startLoading } = useApex();
   const [season, setSeason] = useState<number>(2026);
   const [standings, setStandings] = useState<StandingsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<'wdc' | 'wcc' | 'matrix' | 'whatif'>('wdc');
+  const [activeTab, setActiveTab] = useState<'wdc' | 'wcc' | 'results' | 'matrix' | 'whatif'>('wdc');
   const [hoverRound, setHoverRound] = useState<number | null>(null);
+  const [selectedResultRound, setSelectedResultRound] = useState<number | null>(null);
 
-  // What-If simulator state: ordered top 10 driver codes for next remaining race
-  const [whatIfOrder, setWhatIfOrder] = useState<string[]>([
-    'VER', 'PIA', 'LEC', 'HAM', 'RUS', 'NOR', 'ANT', 'SAI', 'ALO', 'ALB',
-  ]);
+  // Multi-race What-If simulator state
+  const [simRaces, setSimRaces] = useState<SimRaceDraft[]>([]);
+  const [activeSimIdx, setActiveSimIdx] = useState<number>(0);
   const [awardFastestLap, setAwardFastestLap] = useState(false);
-  const [fastestLapCode, setFastestLapCode] = useState('VER');
 
   useEffect(() => {
     let active = true;
@@ -35,10 +44,32 @@ export function StandingsHubView() {
         if (!active) return;
         setStandings(data);
         setLoading(false);
+        setSelectedResultRound(data.roundResults?.[0]?.round ?? null);
+
         if (data.drivers.length >= 10) {
           const defaultTop10 = data.drivers.slice(0, 10).map((d) => d.code);
-          setWhatIfOrder(defaultTop10);
-          setFastestLapCode(defaultTop10[0] ?? 'NOR');
+          const initialRaces =
+            data.remainingRaces.length > 0
+              ? data.remainingRaces.slice(0, 4).map((r) => ({
+                  id: `r-${r.round}`,
+                  label: `R${r.round} · ${r.raceName}`,
+                  top10: [...defaultTop10],
+                  hasSprint: r.hasSprint,
+                  sprintTop8: defaultTop10.slice(0, 8),
+                  fastestLapCode: defaultTop10[0] ?? 'NOR',
+                }))
+              : [
+                  {
+                    id: 'sim-1',
+                    label: 'Hypothetical Finale',
+                    top10: [...defaultTop10],
+                    hasSprint: false,
+                    sprintTop8: defaultTop10.slice(0, 8),
+                    fastestLapCode: defaultTop10[0] ?? 'NOR',
+                  },
+                ];
+          setSimRaces(initialRaces);
+          setActiveSimIdx(0);
         }
       })
       .catch(() => {
@@ -51,41 +82,69 @@ export function StandingsHubView() {
     };
   }, [client, season, startLoading]);
 
+  const currentSim = simRaces[activeSimIdx] ?? simRaces[0];
+
   const whatIfProjection = useMemo(() => {
-    if (!standings) return null;
-    const targetRace = standings.remainingRaces[0] ?? {
-      round: standings.completedRounds + 1,
-      raceName: 'Season Finale Simulation',
-      hasSprint: false,
-    };
-    const simInput: WhatIfRaceInput = {
-      round: targetRace.round,
-      raceName: targetRace.raceName,
-      top10: whatIfOrder,
-      fastestLapDriverCode: fastestLapCode,
-    };
+    if (!standings || simRaces.length === 0) return null;
+    const inputs: WhatIfRaceInput[] = simRaces.map((r, idx) => ({
+      round: standings.completedRounds + idx + 1,
+      raceName: r.label,
+      top10: r.top10,
+      fastestLapDriverCode: r.fastestLapCode,
+      sprintTop8: r.hasSprint ? r.sprintTop8 : undefined,
+    }));
     return simulateChampionshipWhatIf(
       standings.drivers,
       standings.constructors,
-      [simInput],
+      inputs,
       awardFastestLap
     );
-  }, [standings, whatIfOrder, fastestLapCode, awardFastestLap]);
+  }, [standings, simRaces, awardFastestLap]);
+
+  const updateCurrentSim = (updater: (draft: SimRaceDraft) => SimRaceDraft) => {
+    setSimRaces((prev) =>
+      prev.map((item, idx) => (idx === activeSimIdx ? updater(item) : item))
+    );
+  };
 
   const setPositionDriver = (posIdx: number, newCode: string) => {
-    setWhatIfOrder((prev) => {
-      const next = [...prev];
+    updateCurrentSim((draft) => {
+      const next = [...draft.top10];
       const existingIdx = next.indexOf(newCode);
       const displaced = next[posIdx];
       next[posIdx] = newCode;
       if (existingIdx !== -1 && existingIdx !== posIdx && displaced) {
         next[existingIdx] = displaced;
       }
-      return next;
+      return { ...draft, top10: next };
     });
   };
 
-  const applyPreset = (preset: 'ver_comeback' | 'mclaren_12' | 'ferrari_12') => {
+  const addHypotheticalRace = () => {
+    if (!standings || simRaces.length >= 5) return;
+    const defaultTop10 = standings.drivers.slice(0, 10).map((d) => d.code);
+    const nextIdx = simRaces.length + 1;
+    setSimRaces((prev) => [
+      ...prev,
+      {
+        id: `sim-${Date.now()}`,
+        label: `Extra Race #${nextIdx}`,
+        top10: [...defaultTop10],
+        hasSprint: false,
+        sprintTop8: defaultTop10.slice(0, 8),
+        fastestLapCode: defaultTop10[0] ?? 'NOR',
+      },
+    ]);
+    setActiveSimIdx(simRaces.length);
+  };
+
+  const removeSimRace = (idx: number) => {
+    if (simRaces.length <= 1) return;
+    setSimRaces((prev) => prev.filter((_, i) => i !== idx));
+    setActiveSimIdx((cur) => Math.max(0, Math.min(cur, simRaces.length - 2)));
+  };
+
+  const applyPreset = (preset: 'title_flip' | 'p1_sweep' | 'reverse_top6') => {
     if (!standings) return;
     const allCodes = standings.drivers.map((d) => d.code);
     const fillRest = (lead: string[]) => [
@@ -93,17 +152,25 @@ export function StandingsHubView() {
       ...allCodes.filter((c) => !lead.includes(c)),
     ].slice(0, 10);
 
-    if (preset === 'ver_comeback') {
-      setWhatIfOrder(fillRest(['VER', 'PIA', 'LEC', 'HAM', 'RUS', 'NOR']));
-      setFastestLapCode('VER');
-    } else if (preset === 'mclaren_12') {
-      setWhatIfOrder(fillRest(['NOR', 'PIA', 'LEC', 'VER', 'HAM', 'RUS']));
-      setFastestLapCode('NOR');
-    } else {
-      setWhatIfOrder(fillRest(['LEC', 'HAM', 'NOR', 'PIA', 'VER', 'RUS']));
-      setFastestLapCode('LEC');
+    if (preset === 'title_flip' && allCodes.length >= 6) {
+      // P2 wins while P1 finishes P6!
+      const lead = [allCodes[1]!, allCodes[2]!, allCodes[3]!, allCodes[4]!, allCodes[5]!, allCodes[0]!];
+      updateCurrentSim((d) => ({ ...d, top10: fillRest(lead), fastestLapCode: allCodes[1]! }));
+    } else if (preset === 'p1_sweep') {
+      updateCurrentSim((d) => ({ ...d, top10: allCodes.slice(0, 10), fastestLapCode: allCodes[0]! }));
+    } else if (allCodes.length >= 6) {
+      const reversed = [...allCodes.slice(0, 6)].reverse();
+      updateCurrentSim((d) => ({ ...d, top10: fillRest(reversed), fastestLapCode: reversed[0]! }));
     }
   };
+
+  const activeRoundResult = useMemo(() => {
+    if (!standings?.roundResults || standings.roundResults.length === 0) return null;
+    return (
+      standings.roundResults.find((r) => r.round === selectedResultRound) ??
+      standings.roundResults[0]!
+    );
+  }, [standings, selectedResultRound]);
 
   const leaderPts = standings?.drivers[0]?.points ?? 0;
   const wccLeaderPts = standings?.constructors[0]?.points ?? 0;
@@ -137,6 +204,7 @@ export function StandingsHubView() {
             [
               ['wdc', 'WDC Drivers'],
               ['wcc', 'WCC Constructors'],
+              ['results', 'Race Results'],
               ['matrix', 'Teammate Matrix'],
               ['whatif', 'What-If Simulator'],
             ] as const
@@ -170,38 +238,179 @@ export function StandingsHubView() {
               sublabel="Aggregating all completed Grand Prix rounds…"
             />
           )}
-          {activeTab === 'whatif' && whatIfProjection ? (
+          {activeTab === 'results' ? (
+            <section className="panel">
+              <div className="panel-header">
+                <h2 className="panel-title">
+                  <Flag size={15} color="#E10600" />
+                  Grand Prix Classification ({season})
+                </h2>
+                {standings.roundResults && standings.roundResults.length > 0 && (
+                  <select
+                    id="standings-round-select"
+                    className="select-input"
+                    value={activeRoundResult?.round ?? ''}
+                    onChange={(e) => setSelectedResultRound(Number(e.target.value))}
+                  >
+                    {standings.roundResults.map((r) => (
+                      <option key={r.round} value={r.round}>
+                        R{String(r.round).padStart(2, '0')} · {r.raceName} ({r.date})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {!activeRoundResult ? (
+                <div className="panel-body" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 28 }}>
+                  No round classification results available for this season.
+                </div>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <div
+                    style={{
+                      padding: '8px 14px',
+                      background: 'var(--bg-inset)',
+                      borderBottom: '1px solid var(--border-subtle)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 11.5,
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <span>
+                      <strong style={{ color: 'var(--text-primary)' }}>
+                        Round {activeRoundResult.round} — {activeRoundResult.raceName}
+                      </strong>{' '}
+                      · {activeRoundResult.circuitName}
+                    </span>
+                    <span className="mono">{activeRoundResult.date}</span>
+                  </div>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>POS</th>
+                        <th>GRID</th>
+                        <th>+/-</th>
+                        <th>DRIVER</th>
+                        <th>CONSTRUCTOR</th>
+                        <th>LAPS</th>
+                        <th>TIME / STATUS</th>
+                        <th>PTS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeRoundResult.results.map((r) => (
+                        <tr key={`${season}-r${activeRoundResult.round}-${r.driverId}`}>
+                          <td className="mono" style={{ fontWeight: 700 }}>{r.positionText}</td>
+                          <td className="mono" style={{ color: 'var(--text-muted)' }}>
+                            {r.grid > 0 ? `P${r.grid}` : 'PL'}
+                          </td>
+                          <td
+                            className="mono"
+                            style={{
+                              fontSize: 11,
+                              color:
+                                r.positionsGained > 0
+                                  ? 'var(--timing-green)'
+                                  : r.positionsGained < 0
+                                    ? '#FF5B57'
+                                    : 'var(--text-muted)',
+                            }}
+                          >
+                            {r.positionsGained > 0
+                              ? `▲${r.positionsGained}`
+                              : r.positionsGained < 0
+                                ? `▼${Math.abs(r.positionsGained)}`
+                                : '—'}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <span className="team-stripe" style={{ background: r.teamColor, height: 16 }} />
+                              <strong className="display-font">{r.code}</strong>
+                              <span style={{ color: 'var(--text-secondary)' }}>{r.driverName}</span>
+                              {r.fastestLap && (
+                                <span
+                                  className="mono"
+                                  style={{
+                                    fontSize: 9.5,
+                                    padding: '1px 5px',
+                                    borderRadius: 3,
+                                    background: 'rgba(181, 53, 246, 0.2)',
+                                    color: 'var(--timing-purple)',
+                                    border: '1px solid rgba(181, 53, 246, 0.45)',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  FL {r.fastestLapTime ?? ''}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td style={{ color: 'var(--text-secondary)' }}>{r.constructorName}</td>
+                          <td className="mono" style={{ color: 'var(--text-muted)' }}>{r.laps}</td>
+                          <td className="mono" style={{ fontSize: 11.5 }}>{r.time}</td>
+                          <td className="mono" style={{ fontWeight: 700, color: r.points > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                            {r.points > 0 ? `+${r.points}` : '0'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          ) : activeTab === 'whatif' && whatIfProjection && currentSim ? (
         <div className="split-grid">
-          {/* Simulator Controls */}
+          {/* Multi-Race Simulator Controls */}
           <section className="panel">
             <div className="panel-header">
               <h2 className="panel-title">
                 <Calculator size={15} color="#E10600" />
-                What-If Race Outcome Builder
+                Multi-Race What-If Builder ({simRaces.length} {simRaces.length === 1 ? 'Race' : 'Races'})
               </h2>
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-sm" onClick={() => applyPreset('ver_comeback')}>
-                  Title Flip (VER P1 / NOR P6)
+                <button type="button" className="btn btn-sm" onClick={() => applyPreset('title_flip')}>
+                  Title Flip (P2 Wins / P1 P6)
                 </button>
-                <button type="button" className="btn btn-sm" onClick={() => applyPreset('mclaren_12')}>
-                  McLaren 1-2
+                <button type="button" className="btn btn-sm" onClick={() => applyPreset('reverse_top6')}>
+                  Reverse Top 6
                 </button>
-                <button type="button" className="btn btn-sm" onClick={() => applyPreset('ferrari_12')}>
-                  Ferrari 1-2
-                </button>
+                {simRaces.length < 5 && (
+                  <button type="button" className="btn btn-sm btn-primary" onClick={addHypotheticalRace}>
+                    <Plus size={12} /> Add Race
+                  </button>
+                )}
               </div>
             </div>
             <div className="panel-body">
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 12 }}>
-                Simulating{' '}
-                <strong style={{ color: 'var(--text-primary)' }}>
-                  {standings.remainingRaces[0]?.raceName ?? 'Season Finale'}
-                </strong>{' '}
-                — assign P1 to P10 finishing order to project instant WDC & WCC flips.
+              {/* Race Tabs */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                {simRaces.map((r, idx) => (
+                  <div key={r.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${idx === activeSimIdx ? 'btn-primary' : ''}`}
+                      onClick={() => setActiveSimIdx(idx)}
+                    >
+                      {r.label} {r.hasSprint ? '(Sprint)' : ''}
+                    </button>
+                    {simRaces.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-icon"
+                        onClick={() => removeSimRace(idx)}
+                        title="Remove simulated race"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
-                {whatIfOrder.map((code, idx) => (
+                {currentSim.top10.map((code, idx) => (
                   <div
                     key={idx}
                     className="metric-box"
@@ -242,19 +451,36 @@ export function StandingsHubView() {
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                   <input
                     type="checkbox"
+                    checked={currentSim.hasSprint}
+                    onChange={(e) =>
+                      updateCurrentSim((d) => ({
+                        ...d,
+                        hasSprint: e.target.checked,
+                        sprintTop8: d.top10.slice(0, 8),
+                      }))
+                    }
+                  />
+                  Include Sprint Weekend (+{SPRINT_POINTS_TABLE[0]}..+{SPRINT_POINTS_TABLE[7]})
+                </label>
+
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
                     checked={awardFastestLap}
                     onChange={(e) => setAwardFastestLap(e.target.checked)}
                   />
-                  Include +1 Fastest Lap Bonus Point (legacy rule)
+                  +1 Fastest Lap (legacy)
                 </label>
 
                 {awardFastestLap && (
                   <select
                     className="select-input"
-                    value={fastestLapCode}
-                    onChange={(e) => setFastestLapCode(e.target.value)}
+                    value={currentSim.fastestLapCode}
+                    onChange={(e) =>
+                      updateCurrentSim((d) => ({ ...d, fastestLapCode: e.target.value }))
+                    }
                   >
-                    {whatIfOrder.map((c, idx) => (
+                    {currentSim.top10.map((c, idx) => (
                       <option key={`${c}-${idx}`} value={c}>
                         FL: {c}
                       </option>
@@ -265,7 +491,7 @@ export function StandingsHubView() {
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => setWhatIfOrder(standings.drivers.slice(0, 10).map((d) => d.code))}
+                  onClick={() => applyPreset('p1_sweep')}
                 >
                   <RefreshCw size={12} /> Reset Order
                 </button>

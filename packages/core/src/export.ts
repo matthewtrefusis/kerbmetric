@@ -33,6 +33,23 @@ export function formatDelta(seconds: number): string {
   return `${sign}${Math.abs(seconds).toFixed(3)}s`;
 }
 
+const FIA_TO_ISO2: Record<string, string> = {
+  AUS: 'AU', CHN: 'CN', JPN: 'JP', BHR: 'BH', BRN: 'BH', KSA: 'SA',
+  USA: 'US', ITA: 'IT', MON: 'MC', ESP: 'ES', CAN: 'CA', AUT: 'AT',
+  GBR: 'GB', BEL: 'BE', HUN: 'HU', NED: 'NL', AZE: 'AZ', SGP: 'SG',
+  MEX: 'MX', BRA: 'BR', QAT: 'QA', UAE: 'AE', MAS: 'MY', FRA: 'FR',
+  GER: 'DE', POR: 'PT', TUR: 'TR', RSA: 'ZA', ARG: 'AR', SWE: 'SE',
+  SUI: 'CH', IND: 'IN', KOR: 'KR', RUS: 'RU',
+};
+
+export function countryCodeToFlag(code: string | undefined): string {
+  if (!code) return '🏁';
+  const iso2 = FIA_TO_ISO2[code.toUpperCase()] ?? (code.length === 2 ? code.toUpperCase() : undefined);
+  if (!iso2) return '🏁';
+  const base = 0x1f1e6;
+  return String.fromCodePoint(base + iso2.charCodeAt(0) - 65, base + iso2.charCodeAt(1) - 65);
+}
+
 /**
  * Serializes a telemetry comparison into a downloadable CSV string.
  */

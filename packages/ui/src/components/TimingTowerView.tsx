@@ -19,12 +19,15 @@ import {
   type LiveSessionSnapshot,
   type RaceControlMessage,
   type SessionInfo,
+  type StintAnalysisResponse,
   type TimingTowerEntry,
   type TireCompound,
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
+import { LiveTrackMap } from './LiveTrackMap.js';
 import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
 import { SessionSelector } from './SessionSelector.js';
+import { TyreStrategyGantt } from './TyreStrategyGantt.js';
 import { VirtualList } from './VirtualTable.js';
 
 function tireLetter(c: TireCompound): string {
@@ -50,6 +53,14 @@ function flagLabel(status: LiveSessionSnapshot['trackStatus']): string {
   }
 }
 
+const MINI_SECTOR_COLORS: Record<'purple' | 'green' | 'yellow' | 'pit' | 'none', string> = {
+  purple: '#B535F6',
+  green: '#00D26A',
+  yellow: '#FACC15',
+  pit: '#38BDF8',
+  none: 'rgba(255,255,255,0.12)',
+};
+
 export function TimingTowerView() {
   const { client, platform, openTelemetryComparison, preferences, showToast, startLoading } = useApex();
 
@@ -57,6 +68,7 @@ export function TimingTowerView() {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [selectedSessionKey, setSelectedSessionKey] = useState<number | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<LiveSessionSnapshot | null>(null);
+  const [stintsData, setStintsData] = useState<StintAnalysisResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedDriver, setSelectedDriver] = useState<number | null>(null);
 
@@ -110,6 +122,22 @@ export function TimingTowerView() {
       stop();
     };
   }, [client, selectedSessionKey, scrubLap, startLoading]);
+
+  // Fetch full tire stints for TyreStrategyGantt whenever sessionKey changes
+  const activeKeyForStints = selectedSessionKey ?? snapshot?.session.sessionKey;
+  useEffect(() => {
+    if (!activeKeyForStints) return;
+    let active = true;
+    client
+      .getStintAnalysis(activeKeyForStints)
+      .then((res) => {
+        if (active) setStintsData(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [client, activeKeyForStints]);
 
   // Subscribe to SSE live updates when on Web and session is live
   useEffect(() => {
@@ -445,12 +473,13 @@ export function TimingTowerView() {
                   )}
                   <VirtualList
                     items={snapshot?.timingTower ?? []}
-                    rowHeight={38}
-                    height={Math.min(760, Math.max(380, (snapshot?.timingTower.length ?? 20) * 38))}
+                    rowHeight={44}
+                    height={Math.min(792, Math.max(400, (snapshot?.timingTower.length ?? 20) * 44))}
                     getKey={(item) => item.driverNumber}
                     renderRow={(entry) => (
                     <div
                       className={`tower-row ${selectedDriver === entry.driverNumber ? 'selected' : ''}`}
+                      style={{ height: 44 }}
                       onClick={() => handleRowCompare(entry)}
                     >
                       <div className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
@@ -462,6 +491,25 @@ export function TimingTowerView() {
                           className="team-stripe"
                           style={{ backgroundColor: entry.teamColor }}
                         />
+                        {entry.headshotUrl && (
+                          <img
+                            src={entry.headshotUrl}
+                            alt={entry.driverCode}
+                            loading="lazy"
+                            style={{
+                              width: 24,
+                              height: 24,
+                              borderRadius: '50%',
+                              objectFit: 'cover',
+                              background: 'var(--bg-inset)',
+                              border: `1px solid ${entry.teamColor}66`,
+                              flexShrink: 0,
+                            }}
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).style.display = 'none';
+                            }}
+                          />
+                        )}
                         <div style={{ minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
                             <span className="driver-code">{entry.driverCode}</span>
@@ -496,15 +544,51 @@ export function TimingTowerView() {
                         {formatLapTime(entry.bestLapSeconds)}
                       </div>
 
-                      {entry.sectors.map((sec, sIdx) => (
-                        <div
-                          key={sIdx}
-                          className={`mono sector-${sec.status}`}
-                          style={{ fontSize: 11.5 }}
-                        >
-                          {formatSectorTime(sec.timeSeconds)}
-                        </div>
-                      ))}
+                      {entry.sectors.map((sec, sIdx) => {
+                        const segSlice = entry.miniSectors
+                          ? entry.miniSectors.slice(
+                              Math.floor((sIdx / 3) * entry.miniSectors.length),
+                              Math.floor(((sIdx + 1) / 3) * entry.miniSectors.length)
+                            )
+                          : null;
+                        return (
+                          <div key={sIdx} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            <div className={`mono sector-${sec.status}`} style={{ fontSize: 11.5 }}>
+                              {formatSectorTime(sec.timeSeconds)}
+                            </div>
+                            <div style={{ display: 'flex', gap: 1.5, height: 3 }}>
+                              {segSlice && segSlice.length > 0 ? (
+                                segSlice.slice(0, 7).map((st, mIdx) => (
+                                  <span
+                                    key={mIdx}
+                                    style={{
+                                      flex: 1,
+                                      borderRadius: 1,
+                                      background: MINI_SECTOR_COLORS[st],
+                                    }}
+                                  />
+                                ))
+                              ) : (
+                                <span
+                                  style={{
+                                    flex: 1,
+                                    borderRadius: 1,
+                                    background:
+                                      sec.status === 'purple'
+                                        ? '#B535F6'
+                                        : sec.status === 'green'
+                                          ? '#00D26A'
+                                          : sec.status === 'yellow'
+                                            ? '#FACC15'
+                                            : 'rgba(255,255,255,0.08)',
+                                    opacity: 0.75,
+                                  }}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                         <span className={`tire-badge tire-${entry.tireCompound}`}>
@@ -539,8 +623,16 @@ export function TimingTowerView() {
           </div>
         </section>
 
-        {/* Right Pit-Wall Sidebar: Weather + Race Control */}
+        {/* Right Pit-Wall Sidebar: Live Track Map + Weather + Race Control */}
         <aside style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {snapshot && (
+            <LiveTrackMap
+              snapshot={snapshot}
+              selectedDriver={selectedDriver}
+              isPlaying={isPlaying}
+              onSelectDriver={handleRowCompare}
+            />
+          )}
           {/* Track Weather Telemetry */}
           <section className="panel">
             <div className="panel-header">
@@ -684,6 +776,20 @@ export function TimingTowerView() {
           </section>
         </aside>
       </div>
+
+      {/* Full-Width Tyre Strategy Gantt Timeline */}
+      {snapshot && (
+        <TyreStrategyGantt
+          stintsData={stintsData}
+          timingTower={snapshot.timingTower}
+          totalLaps={snapshot.totalLaps}
+          currentLap={snapshot.currentLap}
+          onSelectDriver={(driverNumber) => {
+            const found = snapshot.timingTower.find((e) => e.driverNumber === driverNumber);
+            if (found) handleRowCompare(found);
+          }}
+        />
+      )}
     </div>
   );
 }

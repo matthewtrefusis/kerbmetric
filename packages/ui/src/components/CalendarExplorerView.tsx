@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, BellRing, Calendar, Clock, Compass, MapPin, Trophy } from 'lucide-react';
 import {
+  countryCodeToFlag,
   getCircuitMetadata,
   type CalendarResponse,
   type CircuitMetadata,
@@ -239,7 +240,10 @@ export function CalendarExplorerView() {
                         R{String(race.round).padStart(2, '0')}
                       </td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{race.raceName}</div>
+                        <div style={{ fontWeight: 600 }}>
+                          <span style={{ marginRight: 6 }}>{countryCodeToFlag(race.countryCode)}</span>
+                          {race.raceName}
+                        </div>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                           {race.locality}, {race.country}
                         </div>

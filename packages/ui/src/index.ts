@@ -16,3 +16,6 @@ export { VirtualList } from './components/VirtualTable.js';
 export { PanelLoadingOverlay, TableSkeleton } from './components/LoadingState.js';
 export { SeasonPicker } from './components/SeasonPicker.js';
 export { SessionSelector } from './components/SessionSelector.js';
+export { LiveTrackMap } from './components/LiveTrackMap.js';
+export { TyreStrategyGantt } from './components/TyreStrategyGantt.js';
+export { TelemetryTrackHeatmap } from './components/TelemetryTrackHeatmap.js';

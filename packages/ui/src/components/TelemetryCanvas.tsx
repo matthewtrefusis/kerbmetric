@@ -8,6 +8,7 @@ import {
 
 interface TelemetryCanvasProps {
   comparison: TelemetryComparisonResponse;
+  onHoverDistanceRatio?: (ratio: number | null) => void;
 }
 
 const CHANNEL_LAYOUT = [
@@ -21,7 +22,7 @@ const TOTAL_CANVAS_HEIGHT = 592;
 const PAD_LEFT = 56;
 const PAD_RIGHT = 20;
 
-export function TelemetryCanvas({ comparison }: TelemetryCanvasProps) {
+export function TelemetryCanvas({ comparison, onHoverDistanceRatio }: TelemetryCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -285,10 +286,13 @@ export function TelemetryCanvas({ comparison }: TelemetryCanvasProps) {
     const ratio = (x - PAD_LEFT) / plotW;
     if (ratio < 0 || ratio > 1) {
       setHoverIdx(null);
+      onHoverDistanceRatio?.(null);
       return;
     }
     const idx = Math.min(visibleA.length - 1, Math.max(0, Math.round(ratio * (visibleA.length - 1))));
     setHoverIdx(idx);
+    const dist = visibleA[idx]?.distanceM ?? 0;
+    onHoverDistanceRatio?.(comparison.circuitLengthM > 0 ? dist / comparison.circuitLengthM : ratio);
   };
 
   const zoomIn = () => {
@@ -379,7 +383,10 @@ export function TelemetryCanvas({ comparison }: TelemetryCanvasProps) {
       <canvas
         ref={canvasRef}
         onMouseMove={handleMouseMove}
-        onMouseLeave={() => setHoverIdx(null)}
+        onMouseLeave={() => {
+          setHoverIdx(null);
+          onHoverDistanceRatio?.(null);
+        }}
         style={{ display: 'block', cursor: 'crosshair' }}
       />
     </div>

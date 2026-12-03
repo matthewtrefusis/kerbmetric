@@ -286,6 +286,35 @@ export interface HeadToHeadRecord {
   pointsDelta: number;
 }
 
+export interface RaceClassificationEntry {
+  position: number;
+  positionText: string;
+  grid: number;
+  positionsGained: number;
+  driverId: string;
+  code: string;
+  driverName: string;
+  constructorId: string;
+  constructorName: string;
+  teamColor: string;
+  laps: number;
+  status: string;
+  time: string;
+  points: number;
+  fastestLap?: boolean;
+  fastestLapTime?: string;
+}
+
+export interface RoundRaceResult {
+  round: number;
+  raceName: string;
+  circuitId: string;
+  circuitName: string;
+  country: string;
+  date: string;
+  results: RaceClassificationEntry[];
+}
+
 export interface StandingsResponse {
   mode: DataSourceMode;
   season: number;
@@ -295,6 +324,7 @@ export interface StandingsResponse {
   constructors: ConstructorStanding[];
   progression: RoundPointsSnapshot[];
   headToHead: HeadToHeadRecord[];
+  roundResults?: RoundRaceResult[];
   remainingRaces: Array<{
     round: number;
     raceName: string;

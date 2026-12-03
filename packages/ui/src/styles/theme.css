@@ -865,3 +865,24 @@ body,
   border-bottom: 1px solid rgba(255, 255, 255, 0.045);
 }
 
+@media (max-width: 820px) {
+  .apex-topbar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .apex-top-progress {
+    top: 0;
+  }
+
+  .apex-main {
+    padding: 12px 12px 24px;
+  }
+
+  .apex-brand-sub {
+    display: none;
+  }
+}
+

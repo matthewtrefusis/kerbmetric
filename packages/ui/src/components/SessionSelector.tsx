@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { OPENF1_SEASONS, type SessionInfo } from '@apextelemetry/core';
+import { countryCodeToFlag, OPENF1_SEASONS, type SessionInfo } from '@apextelemetry/core';
 
 interface MeetingGroup {
   meetingKey: number;
@@ -10,15 +10,16 @@ interface MeetingGroup {
 }
 
 function formatGrandPrixLabel(s: SessionInfo): string {
+  const flag = countryCodeToFlag(s.countryCode);
   const country = s.countryName;
   const circuit = s.circuitShortName;
   // Avoid redundant "Monaco (Monaco)" or "Mexico (Mexico City)"
   const cLow = country.toLowerCase();
   const sLow = circuit.toLowerCase();
   if (sLow.includes(cLow) || cLow.includes(sLow)) {
-    return circuit;
+    return `${flag} ${circuit}`;
   }
-  return `${country} — ${circuit}`;
+  return `${flag} ${country} — ${circuit}`;
 }
 
 function shortSessionLabel(name: string): string {

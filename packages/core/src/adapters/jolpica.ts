@@ -141,6 +141,9 @@ export interface JolpicaRaceRaw {
   Qualifying?: JolpicaSessionDateTime;
   Results?: Array<{
     position: string;
+    positionText?: string;
+    grid?: string;
+    laps?: string;
     points: string;
     status: string;
     Driver: {
@@ -155,6 +158,10 @@ export interface JolpicaRaceRaw {
       name: string;
     };
     Time?: { time: string };
+    FastestLap?: {
+      rank?: string;
+      Time?: { time: string };
+    };
   }>;
 }
 
@@ -663,6 +670,40 @@ export class JolpicaAdapter {
       .filter((r) => r.round > completedRounds)
       .map((r) => ({ round: r.round, raceName: r.raceName, hasSprint: r.hasSprint }));
 
+    const roundResults = allRaces
+      .filter((r) => (r.Results?.length ?? 0) > 0)
+      .map((r) => ({
+        round: Number(r.round),
+        raceName: r.raceName,
+        circuitId: r.Circuit.circuitId,
+        circuitName: r.Circuit.circuitName,
+        country: r.Circuit.Location.country,
+        date: r.date,
+        results: (r.Results ?? []).map((res, idx) => {
+          const pos = Number(res.position) || idx + 1;
+          const grid = Number(res.grid ?? 0);
+          return {
+            position: pos,
+            positionText: res.positionText ?? String(pos),
+            grid,
+            positionsGained: grid > 0 ? grid - pos : 0,
+            driverId: res.Driver.driverId,
+            code: makeDriverCode(res.Driver.code, res.Driver.familyName),
+            driverName: `${res.Driver.givenName} ${res.Driver.familyName}`,
+            constructorId: res.Constructor.constructorId,
+            constructorName: res.Constructor.name,
+            teamColor: getConstructorColor(res.Constructor.constructorId),
+            laps: Number(res.laps ?? 0),
+            status: res.status,
+            time: res.Time?.time ?? res.status,
+            points: Number(res.points) || 0,
+            fastestLap: res.FastestLap?.rank === '1',
+            fastestLapTime: res.FastestLap?.Time?.time,
+          };
+        }),
+      }))
+      .sort((a, b) => b.round - a.round);
+
     return {
       mode: 'cached',
       season,
@@ -672,6 +713,7 @@ export class JolpicaAdapter {
       constructors,
       progression,
       headToHead,
+      roundResults,
       remainingRaces,
     };
   }

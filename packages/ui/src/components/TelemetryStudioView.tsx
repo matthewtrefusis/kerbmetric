@@ -23,6 +23,7 @@ import { useApex } from '../context/ApexContext.js';
 import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
 import { SessionSelector } from './SessionSelector.js';
 import { TelemetryCanvas } from './TelemetryCanvas.js';
+import { TelemetryTrackHeatmap } from './TelemetryTrackHeatmap.js';
 import { VirtualList } from './VirtualTable.js';
 
 const COMPOUND_COLORS: Record<TireCompound, string> = {
@@ -45,6 +46,7 @@ export function TelemetryStudioView() {
   const [loadingStints, setLoadingStints] = useState(true);
   const [hideOutliers, setHideOutliers] = useState(true);
   const [stintDriverFilter, setStintDriverFilter] = useState<'COMPARED' | 'ALL'>('COMPARED');
+  const [hoverRatio, setHoverRatio] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -412,7 +414,7 @@ export function TelemetryStudioView() {
                 sublabel="Aligning speed, delta-time, throttle, brake & gear across track distance…"
               />
             )}
-            <TelemetryCanvas comparison={comparison} />
+            <TelemetryCanvas comparison={comparison} onHoverDistanceRatio={setHoverRatio} />
           </div>
         ) : (
           <TableSkeleton
@@ -422,6 +424,11 @@ export function TelemetryStudioView() {
           />
         )}
       </section>
+
+      {/* Circuit Dominance / Speed Heatmap & Corner Braking Analysis */}
+      {comparison && (
+        <TelemetryTrackHeatmap comparison={comparison} hoverRatio={hoverRatio} />
+      )}
 
       {/* Lap Time Distribution & Tire Degradation Studio */}
       <div className="split-grid">
