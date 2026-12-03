@@ -101,17 +101,39 @@ export function LiveTrackMap({
         </span>
       </div>
 
-      <div style={{ padding: '10px 12px', background: 'var(--bg-inset)' }}>
-        <svg viewBox="0 0 320 200" style={{ width: '100%', height: 196, display: 'block' }}>
+      <div style={{ padding: '10px 12px', background: 'linear-gradient(180deg, #0d1119 0%, #090c12 100%)' }}>
+        <svg viewBox="0 0 320 200" style={{ width: '100%', height: 204, display: 'block' }}>
+          <defs>
+            <pattern id="live-track-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path
+                d="M 20 0 L 0 0 0 20"
+                fill="none"
+                stroke="rgba(148, 163, 184, 0.05)"
+                strokeWidth="0.7"
+              />
+            </pattern>
+          </defs>
+
+          <rect width="320" height="200" fill="url(#live-track-grid)" />
+
           {/* Hidden measurement reference path */}
           <path ref={pathRef} d={circuit.svgPath} fill="none" stroke="none" />
 
-          {/* Track outer curb casing */}
+          {/* Track outer asphalt casing */}
           <path
             d={circuit.svgPath}
             fill="none"
-            stroke="rgba(255,255,255,0.09)"
-            strokeWidth="12"
+            stroke="#1e293b"
+            strokeWidth="11"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {/* Inner dark track bed */}
+          <path
+            d={circuit.svgPath}
+            fill="none"
+            stroke="#0b0f17"
+            strokeWidth="7"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -120,7 +142,7 @@ export function LiveTrackMap({
             d={circuit.svgPath}
             fill="none"
             stroke={flagStroke}
-            strokeWidth="4.5"
+            strokeWidth="3.6"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -129,10 +151,10 @@ export function LiveTrackMap({
           <circle
             cx={circuit.startFinishPoint[0]}
             cy={circuit.startFinishPoint[1]}
-            r="4.2"
+            r="4.4"
             fill="#FFFFFF"
             stroke="#090B0F"
-            strokeWidth="1.5"
+            strokeWidth="1.6"
           />
 
           {/* Sector split indicators */}

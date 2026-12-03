@@ -8,6 +8,7 @@ import {
   type RaceWeekend,
 } from '@apextelemetry/core';
 import { useApex } from '../context/ApexContext.js';
+import { CircuitMapSvg } from './CircuitMapSvg.js';
 import { PanelLoadingOverlay, TableSkeleton } from './LoadingState.js';
 import { SeasonPicker } from './SeasonPicker.js';
 
@@ -35,6 +36,7 @@ export function CalendarExplorerView() {
   const [loading, setLoading] = useState<boolean>(true);
   const [retryTick, setRetryTick] = useState<number>(0);
   const [selectedRace, setSelectedRace] = useState<RaceWeekend | null>(null);
+  const [hoveredCorner, setHoveredCorner] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -344,74 +346,13 @@ export function CalendarExplorerView() {
             </div>
 
             <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {/* Procedural SVG Circuit Layout */}
-              <div
-                style={{
-                  background: 'var(--bg-inset)',
-                  border: '1px solid var(--border-subtle)',
-                  borderRadius: 6,
-                  padding: 12,
-                }}
-              >
-                <svg viewBox="0 0 320 200" style={{ width: '100%', height: 195, display: 'block' }}>
-                  {/* Track casing */}
-                  <path
-                    d={circuitMeta.svgPath}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.12)"
-                    strokeWidth="12"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  {/* Racing line */}
-                  <path
-                    d={circuitMeta.svgPath}
-                    fill="none"
-                    stroke="#E10600"
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  {/* Start/Finish Line */}
-                  <circle
-                    cx={circuitMeta.startFinishPoint[0]}
-                    cy={circuitMeta.startFinishPoint[1]}
-                    r="5.5"
-                    fill="#FFFFFF"
-                    stroke="#090B0F"
-                    strokeWidth="2"
-                  />
-                  <text
-                    x={circuitMeta.startFinishPoint[0]}
-                    y={circuitMeta.startFinishPoint[1] + 17}
-                    textAnchor="middle"
-                    fill="#F2F5F9"
-                    fontSize="8.5"
-                    fontFamily="monospace"
-                    fontWeight="700"
-                  >
-                    START/FIN
-                  </text>
-
-                  {/* Sector Markers */}
-                  {circuitMeta.sectorMarkers.map((s) => (
-                    <g key={s.label}>
-                      <circle cx={s.x} cy={s.y} r="9" fill="#161C27" stroke="rgba(255,255,255,0.35)" strokeWidth="1.2" />
-                      <text
-                        x={s.x}
-                        y={s.y + 3}
-                        textAnchor="middle"
-                        fill="#38BDF8"
-                        fontSize="8"
-                        fontFamily="monospace"
-                        fontWeight="700"
-                      >
-                        {s.label}
-                      </text>
-                    </g>
-                  ))}
-                </svg>
-              </div>
+              {/* Broadcast GPS-Projected Circuit Map */}
+              <CircuitMapSvg
+                circuit={circuitMeta}
+                highlightedCorner={hoveredCorner}
+                onHoverCorner={setHoveredCorner}
+                height={224}
+              />
 
               {/* Track Technical Metrics */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
@@ -447,29 +388,36 @@ export function CalendarExplorerView() {
                 </div>
               </div>
 
-              {/* Key Named Corners */}
+              {/* Key Named Corners (Hover to highlight on circuit map) */}
               {circuitMeta.keyCorners && circuitMeta.keyCorners.length > 0 && (
                 <div>
                   <div className="metric-label" style={{ marginBottom: 6 }}>
-                    SIGNATURE CORNERS
+                    SIGNATURE CORNERS · HOVER TO LOCATE
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {circuitMeta.keyCorners.map((c) => (
-                      <span
-                        key={`${c.number}-${c.name}`}
-                        className="mono"
-                        style={{
-                          fontSize: 10.5,
-                          padding: '3px 8px',
-                          borderRadius: 4,
-                          background: 'var(--bg-inset)',
-                          border: '1px solid var(--border-subtle)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        <strong style={{ color: 'var(--text-primary)' }}>T{c.number}</strong> · {c.name}
-                      </span>
-                    ))}
+                    {circuitMeta.keyCorners.map((c) => {
+                      const isHot = hoveredCorner === c.number;
+                      return (
+                        <span
+                          key={`${c.number}-${c.name}`}
+                          className="mono"
+                          onMouseEnter={() => setHoveredCorner(c.number)}
+                          onMouseLeave={() => setHoveredCorner(null)}
+                          style={{
+                            fontSize: 10.5,
+                            padding: '3px 8px',
+                            borderRadius: 4,
+                            cursor: 'pointer',
+                            background: isHot ? 'rgba(225, 6, 0, 0.16)' : 'var(--bg-inset)',
+                            border: `1px solid ${isHot ? 'rgba(225, 6, 0, 0.55)' : 'var(--border-subtle)'}`,
+                            color: isHot ? 'var(--text-primary)' : 'var(--text-secondary)',
+                            transition: 'background 120ms ease, border-color 120ms ease',
+                          }}
+                        >
+                          <strong style={{ color: isHot ? '#FCA5A5' : 'var(--text-primary)' }}>T{c.number}</strong> · {c.name}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               )}
