@@ -34,7 +34,7 @@ export interface TransportAdapter {
   ): () => void;
   getTelemetryComparison(params: TelemetryCompareParams): Promise<TelemetryComparisonResponse>;
   getStintAnalysis(sessionKey: number): Promise<StintAnalysisResponse>;
-  getStandings(season: number): Promise<StandingsResponse>;
+  getStandings(season: number, options?: { lite?: boolean }): Promise<StandingsResponse>;
   getCalendar(season: number): Promise<CalendarResponse>;
   getCircuit(circuitId: string): Promise<CircuitMetadata>;
   getCacheStats?(): Promise<CacheStats>;
@@ -140,10 +140,11 @@ export class WorkerHttpTransport implements TransportAdapter {
     }
   }
 
-  async getStandings(season: number): Promise<StandingsResponse> {
+  async getStandings(season: number, options?: { lite?: boolean }): Promise<StandingsResponse> {
+    const qs = options?.lite ? '?lite=1' : '';
     let workerResult: StandingsResponse | null = null;
     try {
-      workerResult = await this.getJson<StandingsResponse>(`/api/standings/${season}`);
+      workerResult = await this.getJson<StandingsResponse>(`/api/standings/${season}${qs}`);
       if (workerResult.mode !== 'replay' && workerResult.drivers.length > 0) {
         return workerResult;
       }
@@ -155,7 +156,9 @@ export class WorkerHttpTransport implements TransportAdapter {
     // the user's browser (api.jolpi.ca serves Access-Control-Allow-Origin: *).
     if (this.allowDirectBrowserFallback) {
       try {
-        const direct = await this.directJolpica.getStandings(season);
+        const direct = await this.directJolpica.getStandings(season, {
+          includeResults: !options?.lite,
+        });
         if (direct.drivers.length > 0) {
           return direct;
         }
@@ -362,14 +365,16 @@ export class TauriIpcTransport implements TransportAdapter {
     return buildReplayStintAnalysis(sessionKey);
   }
 
-  async getStandings(season: number): Promise<StandingsResponse> {
+  async getStandings(season: number, options?: { lite?: boolean }): Promise<StandingsResponse> {
     try {
       return await this.invoke<StandingsResponse>('get_standings', { season });
     } catch {
       // Cache miss -> fetch real 1950-2026 standings via JolpicaAdapter
     }
     try {
-      const standings = await this.jolpica.getStandings(season);
+      const standings = await this.jolpica.getStandings(season, {
+        includeResults: !options?.lite,
+      });
       if (standings.drivers.length > 0) return standings;
     } catch {
       // Offline fallback
@@ -548,11 +553,17 @@ export class ApexDataClient {
     );
   }
 
-  getStandings(season: number) {
+  getStandings(season: number, options?: { lite?: boolean }) {
+    // If full standings are already cached locally, return them immediately even for lite requests
+    const fullHit = this.cache.get(`standings:full:${season}`);
+    if (fullHit && Date.now() < fullHit.expiresAt) {
+      return Promise.resolve(fullHit.value as StandingsResponse);
+    }
+    const cacheKey = options?.lite ? `standings:lite:${season}` : `standings:full:${season}`;
     return this.cached(
-      `standings:${season}`,
+      cacheKey,
       10 * 60_000,
-      () => this.transport.getStandings(season),
+      () => this.transport.getStandings(season, options),
       (res) => res.mode !== 'replay' && res.drivers.length > 0
     );
   }

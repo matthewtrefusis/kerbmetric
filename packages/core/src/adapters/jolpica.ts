@@ -658,30 +658,33 @@ export class JolpicaAdapter {
     return cached.data;
   }
 
-  async getStandings(season: number): Promise<StandingsResponse> {
+  async getStandings(
+    season: number,
+    options?: { includeResults?: boolean }
+  ): Promise<StandingsResponse> {
+    const includeResults = options?.includeResults ?? true;
     const isHistorical = season < new Date().getUTCFullYear();
     const tier = isHistorical ? 'historical-season' : 'schedule';
 
-    // 1. Fetch core WDC + WCC first (only 2 requests — avoids Jolpica 4 req/s burst 429s).
-    const driverRes = await withCache(
-      this.cache,
-      `jolpica:wdc:v2:${season}`,
-      tier,
-      () =>
-        this.http.getJson<
-          MRDataResponse<{
-            StandingsTable: {
-              StandingsLists: Array<{ round: string; DriverStandings: JolpicaDriverStandingRaw[] }>;
-            };
-          }>
-        >(`${this.baseUrl}/${season}/driverStandings.json?limit=100`),
-      { shouldCache: (d) => (d.MRData?.StandingsTable?.StandingsLists?.length ?? 0) > 0 }
-    );
-
-    const constructorRes =
+    // 1. Fetch core WDC + WCC + schedule concurrently (3 tiny requests — under Jolpica's 4 req/s burst cap).
+    const [driverRes, constructorRes, scheduleRaces] = await Promise.all([
+      withCache(
+        this.cache,
+        `jolpica:wdc:v2:${season}`,
+        tier,
+        () =>
+          this.http.getJson<
+            MRDataResponse<{
+              StandingsTable: {
+                StandingsLists: Array<{ round: string; DriverStandings: JolpicaDriverStandingRaw[] }>;
+              };
+            }>
+          >(`${this.baseUrl}/${season}/driverStandings.json?limit=100`),
+        { shouldCache: (d) => (d.MRData?.StandingsTable?.StandingsLists?.length ?? 0) > 0 }
+      ),
       season < 1958
-        ? null
-        : await withCache(
+        ? Promise.resolve(null)
+        : withCache(
             this.cache,
             `jolpica:wcc:v2:${season}`,
             tier,
@@ -697,14 +700,14 @@ export class JolpicaAdapter {
                 }>
               >(`${this.baseUrl}/${season}/constructorStandings.json?limit=50`),
             { shouldCache: (d) => (d.MRData?.StandingsTable?.StandingsLists?.length ?? 0) > 0 }
-          ).catch(() => null);
-
-    // 2. Fetch schedule + round results gracefully so rate-limiting on auxiliary endpoints
-    // NEVER discards real WDC/WCC standings or falls back to fake replay data.
-    const [scheduleRaces, allRaces] = await Promise.all([
+          ).catch(() => null),
       this.fetchScheduleRaw(season).catch(() => [] as JolpicaRaceRaw[]),
-      this.fetchAllSeasonResults(season).catch(() => [] as JolpicaRaceRaw[]),
     ]);
+
+    // 2. Optionally fetch multi-page race results (skipped in fast/lite initial render so WDC/WCC show in <0.6s).
+    const allRaces = includeResults
+      ? await this.fetchAllSeasonResults(season).catch(() => [] as JolpicaRaceRaw[])
+      : [];
 
     const scheduleRes = parseJolpicaSchedule(scheduleRaces, season);
 

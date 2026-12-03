@@ -33,8 +33,9 @@ export function createWorkerApp() {
   const jolpicaHttp = new RateLimitedHttpClient({
     maxRequests: 3,
     windowMs: 1050,
-    maxRetries: 2,
-    timeoutMs: 9000,
+    maxRetries: 1,
+    maxRetryAfterMs: 900,
+    timeoutMs: 8000,
   });
 
   app.use('/api/*', cors());
@@ -304,6 +305,7 @@ export function createWorkerApp() {
 
   app.get('/api/standings/:season', async (c) => {
     const season = Number(c.req.param('season')) || 2026;
+    const lite = c.req.query('lite') === '1';
     const isHistorical = season < new Date().getUTCFullYear();
 
     if (c.env?.DISABLE_UPSTREAM !== 'true') {
@@ -315,17 +317,21 @@ export function createWorkerApp() {
           c.header('Cache-Control', isHistorical ? 'public, max-age=86400' : 'public, max-age=600');
           return c.json(cached.value);
         }
-        const standings = await jolpica.getStandings(season);
+        const standings = await jolpica.getStandings(season, { includeResults: !lite });
         if (standings.drivers.length > 0) {
-          // Cache full computed payload when roundResults populated (or short TTL if partial)
           const hasFullDetails = (standings.roundResults?.length ?? 0) > 0;
-          await cache.set(computedKey, standings, {
-            tier: isHistorical && hasFullDetails ? 'historical-season' : 'schedule',
-            ttlSeconds: isHistorical && hasFullDetails ? 86400 * 7 : hasFullDetails ? 600 : 120,
-            staleWhileRevalidateSeconds: 86400,
-            persistLongTerm: isHistorical && hasFullDetails,
-          });
-          c.header('Cache-Control', isHistorical ? 'public, max-age=86400' : 'public, max-age=600');
+          if (!lite || hasFullDetails) {
+            await cache.set(computedKey, standings, {
+              tier: isHistorical && hasFullDetails ? 'historical-season' : 'schedule',
+              ttlSeconds: isHistorical && hasFullDetails ? 86400 * 7 : hasFullDetails ? 600 : 120,
+              staleWhileRevalidateSeconds: 86400,
+              persistLongTerm: isHistorical && hasFullDetails,
+            });
+          }
+          c.header(
+            'Cache-Control',
+            lite ? 'public, max-age=120' : isHistorical ? 'public, max-age=86400' : 'public, max-age=600'
+          );
           return c.json(standings);
         }
       } catch (err) {

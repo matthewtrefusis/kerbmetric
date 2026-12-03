@@ -10,6 +10,8 @@ export interface RateLimitConfig {
   windowMs: number;
   /** Max automatic retries on 429 / 5xx */
   maxRetries?: number;
+  /** Max Retry-After wait in ms; longer 429 windows fail fast instead of stalling */
+  maxRetryAfterMs?: number;
   /** Request timeout in ms */
   timeoutMs?: number;
   /** Custom fetch implementation for testing or Worker bindings */
@@ -33,6 +35,7 @@ export class RateLimitedHttpClient {
   private readonly maxRequests: number;
   private readonly windowMs: number;
   private readonly maxRetries: number;
+  private readonly maxRetryAfterMs: number;
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
 
@@ -40,6 +43,7 @@ export class RateLimitedHttpClient {
     this.maxRequests = config.maxRequests;
     this.windowMs = config.windowMs;
     this.maxRetries = config.maxRetries ?? 2;
+    this.maxRetryAfterMs = config.maxRetryAfterMs ?? 2000;
     this.timeoutMs = config.timeoutMs ?? 8000;
     this.fetchFn = config.fetchFn ?? ((input, init) => fetch(input, init));
   }
@@ -88,9 +92,19 @@ export class RateLimitedHttpClient {
         const retryAfterHeader = response.headers.get('Retry-After');
         const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
 
-        if ((response.status === 429 || response.status >= 500) && attempt < this.maxRetries) {
+        // If upstream explicitly tells us to wait longer than maxRetryAfterMs (e.g. IP quota ban),
+        // fail fast so the caller can immediately use cache or direct browser fallback.
+        const retryWindowTooLong =
+          response.status === 429 &&
+          retryAfterMs !== undefined &&
+          retryAfterMs > this.maxRetryAfterMs;
+
+        if ((response.status === 429 || response.status >= 500) && attempt < this.maxRetries && !retryWindowTooLong) {
           attempt += 1;
-          const backoffMs = retryAfterMs ?? Math.min(4000, 350 * 2 ** attempt);
+          const backoffMs = Math.min(
+            this.maxRetryAfterMs,
+            retryAfterMs ?? 350 * 2 ** attempt
+          );
           await sleep(backoffMs);
           continue;
         }

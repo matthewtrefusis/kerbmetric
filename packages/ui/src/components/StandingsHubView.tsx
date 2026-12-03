@@ -25,6 +25,7 @@ export function StandingsHubView() {
   const { client, startLoading, selectedSeason: season, setSelectedSeason: setSeason } = useApex();
   const [standings, setStandings] = useState<StandingsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [enrichingResults, setEnrichingResults] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'wdc' | 'wcc' | 'results' | 'matrix' | 'whatif'>('wdc');
   const [hoverRound, setHoverRound] = useState<number | null>(null);
   const [selectedResultRound, setSelectedResultRound] = useState<number | null>(null);
@@ -38,46 +39,75 @@ export function StandingsHubView() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setEnrichingResults(false);
     setDriverSearch('');
     const stop = startLoading(`Loading ${season} standings…`);
-    client
-      .getStandings(season)
-      .then((data) => {
-        if (!active) return;
-        setStandings(data);
-        setLoading(false);
-        setSelectedResultRound(data.roundResults?.[0]?.round ?? null);
 
-        if (data.drivers.length >= 10) {
-          const defaultTop10 = data.drivers.slice(0, 10).map((d) => d.driverId);
-          const initialRaces =
-            data.remainingRaces.length > 0
-              ? data.remainingRaces.slice(0, 4).map((r) => ({
-                  id: `r-${r.round}`,
-                  label: `R${r.round} · ${r.raceName}`,
+    const applyStandings = (data: StandingsResponse, initSim: boolean) => {
+      setStandings(data);
+      setSelectedResultRound((prev) => prev ?? data.roundResults?.[0]?.round ?? null);
+
+      if (initSim && data.drivers.length >= 10) {
+        const defaultTop10 = data.drivers.slice(0, 10).map((d) => d.driverId);
+        const initialRaces =
+          data.remainingRaces.length > 0
+            ? data.remainingRaces.slice(0, 4).map((r) => ({
+                id: `r-${r.round}`,
+                label: `R${r.round} · ${r.raceName}`,
+                top10: [...defaultTop10],
+                hasSprint: r.hasSprint,
+                sprintTop8: defaultTop10.slice(0, 8),
+                fastestLapDriverId: defaultTop10[0] ?? '',
+              }))
+            : [
+                {
+                  id: 'sim-1',
+                  label: 'Hypothetical Finale',
                   top10: [...defaultTop10],
-                  hasSprint: r.hasSprint,
+                  hasSprint: false,
                   sprintTop8: defaultTop10.slice(0, 8),
                   fastestLapDriverId: defaultTop10[0] ?? '',
-                }))
-              : [
-                  {
-                    id: 'sim-1',
-                    label: 'Hypothetical Finale',
-                    top10: [...defaultTop10],
-                    hasSprint: false,
-                    sprintTop8: defaultTop10.slice(0, 8),
-                    fastestLapDriverId: defaultTop10[0] ?? '',
-                  },
-                ];
-          setSimRaces(initialRaces);
-          setActiveSimIdx(0);
+                },
+              ];
+        setSimRaces(initialRaces);
+        setActiveSimIdx(0);
+      }
+    };
+
+    // Phase 1: fast WDC + WCC + schedule (~0.4-0.8s) so standings render immediately
+    client
+      .getStandings(season, { lite: true })
+      .then((liteData) => {
+        if (!active) return;
+        applyStandings(liteData, true);
+        setLoading(false);
+        stop();
+
+        // Phase 2: if full race-by-race results weren't already cached, enrich quietly in background
+        const hasResults = (liteData.roundResults?.length ?? 0) > 0;
+        if (!hasResults && liteData.mode !== 'replay') {
+          setEnrichingResults(true);
+          client
+            .getStandings(season)
+            .then((fullData) => {
+              if (!active) return;
+              if (fullData.mode !== 'replay' && fullData.drivers.length > 0) {
+                applyStandings(fullData, false);
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              if (active) setEnrichingResults(false);
+            });
         }
       })
       .catch(() => {
-        if (active) setLoading(false);
-      })
-      .finally(() => stop());
+        if (active) {
+          setLoading(false);
+          stop();
+        }
+      });
+
     return () => {
       active = false;
       stop();
@@ -231,6 +261,25 @@ export function StandingsHubView() {
               {label}
             </button>
           ))}
+          {enrichingResults && (
+            <span
+              className="mono"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 10.5,
+                color: 'var(--accent-cyan)',
+                padding: '3px 8px',
+                borderRadius: 999,
+                background: 'rgba(56, 189, 248, 0.08)',
+                border: '1px solid rgba(56, 189, 248, 0.22)',
+              }}
+            >
+              <span className="spinner-ring" style={{ width: 10, height: 10, borderWidth: 1.5 }} />
+              Syncing race results…
+            </span>
+          )}
         </div>
       </div>
 
@@ -240,7 +289,7 @@ export function StandingsHubView() {
           <TableSkeleton
             rows={12}
             label={`Loading ${season} Championship Standings`}
-            sublabel="Fetching WDC, WCC & full round-by-round results from Jolpica-F1…"
+            sublabel="Fetching WDC & WCC tables from Jolpica-F1…"
           />
         </section>
       ) : (
@@ -248,7 +297,7 @@ export function StandingsHubView() {
           {loading && (
             <PanelLoadingOverlay
               label={`Loading ${season} Season Standings`}
-              sublabel="Aggregating all completed Grand Prix rounds…"
+              sublabel="Fetching WDC & WCC championship tables…"
             />
           )}
           {activeTab === 'results' ? (
@@ -276,7 +325,9 @@ export function StandingsHubView() {
 
               {!activeRoundResult ? (
                 <div className="panel-body" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 28 }}>
-                  No round classification results available for this season.
+                  {enrichingResults
+                    ? `Loading round-by-round race classifications for ${season}…`
+                    : 'No round classification results available for this season.'}
                 </div>
               ) : (
                 <div style={{ overflowX: 'auto' }}>
