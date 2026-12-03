@@ -429,6 +429,20 @@ export function createWorkerApp() {
     return c.json({ saved: true, preferences: prefs });
   });
 
+  // Prevent search engines from indexing the dev .workers.dev deployment
+  app.get('/robots.txt', async (c) => {
+    if (c.env?.ENVIRONMENT === 'dev') {
+      return c.text('User-agent: *\nDisallow: /\n', 200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'X-Robots-Tag': 'noindex, nofollow',
+      });
+    }
+    if (c.env?.ASSETS) {
+      return c.env.ASSETS.fetch(c.req.raw);
+    }
+    return c.text('User-agent: *\nAllow: /\n', 200);
+  });
+
   // Edge SPA fallback with dynamic per-view SEO, OpenGraph, and Twitter Card metadata
   app.get('*', async (c) => {
     if (!c.env?.ASSETS) {
@@ -438,6 +452,7 @@ export function createWorkerApp() {
     const assetResponse = await c.env.ASSETS.fetch(c.req.raw);
     const contentType = assetResponse.headers.get('content-type') ?? '';
     const view = c.req.query('view');
+    const isDevEnv = c.env?.ENVIRONMENT === 'dev';
 
     if (
       contentType.includes('text/html') &&
@@ -511,9 +526,23 @@ export function createWorkerApp() {
         `<meta name="twitter:description" content="${desc}" />`
       );
 
+      const headers = new Headers(assetResponse.headers);
+      if (isDevEnv) {
+        headers.set('X-Robots-Tag', 'noindex, nofollow');
+      }
+
       return new Response(enriched, {
         status: assetResponse.status,
-        headers: assetResponse.headers,
+        headers,
+      });
+    }
+
+    if (isDevEnv) {
+      const headers = new Headers(assetResponse.headers);
+      headers.set('X-Robots-Tag', 'noindex, nofollow');
+      return new Response(assetResponse.body, {
+        status: assetResponse.status,
+        headers,
       });
     }
 

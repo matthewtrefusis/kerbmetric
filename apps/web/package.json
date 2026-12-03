@@ -6,7 +6,9 @@
     "dev": "vite --port 5173",
     "dev:worker": "wrangler dev",
     "build": "vite build && tsc --noEmit -p tsconfig.json",
-    "deploy": "pnpm build && wrangler deploy",
+    "deploy": "pnpm build && wrangler deploy --env=\"\"",
+    "deploy:dev": "pnpm build && wrangler deploy --env dev",
+    "deploy:prod": "pnpm build && wrangler deploy --env=\"\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "clean": "rm -rf dist .wrangler"

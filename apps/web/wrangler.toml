@@ -3,6 +3,15 @@ main = "src/worker/index.ts"
 compatibility_date = "2025-07-18"
 compatibility_flags = ["nodejs_compat"]
 
+# Production Worker (attach your custom .com domain below or in Cloudflare Dashboard
+# -> Workers & Pages -> apex-telemetry-web -> Settings -> Domains & Routes -> Add Custom Domain)
+# Example:
+# routes = [
+#   { pattern = "kerbmetric.com", custom_domain = true },
+#   { pattern = "www.kerbmetric.com", custom_domain = true }
+# ]
+workers_dev = true
+
 [assets]
 directory = "./dist/client"
 binding = "ASSETS"
@@ -29,4 +38,31 @@ new_sqlite_classes = ["LiveSessionHub"]
 
 [vars]
 ENVIRONMENT = "production"
+LIVE_POLL_INTERVAL_MS = "6000"
+
+# =============================================================================
+# Dev Environment — Hosted on *.workers.dev & auto-deployed on every main commit
+# URL: https://kerbmetric-dev.<your-subdomain>.workers.dev
+# =============================================================================
+[env.dev]
+name = "kerbmetric-dev"
+workers_dev = true
+
+[[env.dev.kv_namespaces]]
+binding = "F1_CACHE"
+id = "5d19cbb423534c95b5835c16f3471043"
+preview_id = "5d19cbb423534c95b5835c16f3471043"
+
+[[env.dev.d1_databases]]
+binding = "F1_DB"
+database_name = "apextelemetry-db"
+database_id = "68d52177-120d-4d71-9b3f-081450cc527f"
+migrations_dir = "migrations"
+
+[[env.dev.durable_objects.bindings]]
+name = "LIVE_SESSION_HUB"
+class_name = "LiveSessionHub"
+
+[env.dev.vars]
+ENVIRONMENT = "dev"
 LIVE_POLL_INTERVAL_MS = "6000"

@@ -138,5 +138,33 @@ describe('Cloudflare Worker Hono API routes', () => {
     const html = await res.text();
     expect(html).toContain('Driver #4 vs #1 Telemetry Comparison');
     expect(html).toContain('og:description');
+    expect(res.headers.get('X-Robots-Tag')).toBeNull();
+  });
+
+  it('blocks search indexing on dev (.workers.dev) environment', async () => {
+    const devEnv: WorkerEnv = {
+      ...env,
+      ENVIRONMENT: 'dev',
+      ASSETS: {
+        fetch: async () =>
+          new Response('<html><head><title>KerbMetric</title></head><body></body></html>', {
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          }),
+      } as unknown as Fetcher,
+    };
+
+    const robotsRes = await app.fetch(new Request('https://kerbmetric-dev.workers.dev/robots.txt'), devEnv);
+    expect(robotsRes.status).toBe(200);
+    expect(await robotsRes.text()).toContain('Disallow: /');
+    expect(robotsRes.headers.get('X-Robots-Tag')).toBe('noindex, nofollow');
+
+    const rootRes = await app.fetch(new Request('https://kerbmetric-dev.workers.dev/'), devEnv);
+    expect(rootRes.headers.get('X-Robots-Tag')).toBe('noindex, nofollow');
+
+    const viewRes = await app.fetch(
+      new Request('https://kerbmetric-dev.workers.dev/?view=standings'),
+      devEnv
+    );
+    expect(viewRes.headers.get('X-Robots-Tag')).toBe('noindex, nofollow');
   });
 });

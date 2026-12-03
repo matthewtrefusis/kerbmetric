@@ -15,6 +15,8 @@
     "build:web": "pnpm --filter @apextelemetry/web build",
     "build:desktop": "pnpm --filter @apextelemetry/desktop tauri:build",
     "deploy:worker": "pnpm --filter @apextelemetry/web run deploy",
+    "deploy:dev": "pnpm --filter @apextelemetry/web run deploy:dev",
+    "deploy:prod": "pnpm --filter @apextelemetry/web run deploy:prod",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @apextelemetry/core test && pnpm --filter @apextelemetry/web test",
     "test:rust": "cargo test --workspace",
