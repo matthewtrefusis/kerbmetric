@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite --port 1420",
     "build": "vite build && tsc --noEmit -p tsconfig.json",
+    "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
