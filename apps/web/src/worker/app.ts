@@ -1,0 +1,293 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import {
+  buildReplayCalendar,
+  buildReplayLiveSnapshot,
+  buildReplayStandings,
+  buildReplayStintAnalysis,
+  buildReplayTelemetryComparison,
+  DEFAULT_PREFERENCES,
+  getCircuitMetadata,
+  JolpicaAdapter,
+  OpenF1Adapter,
+  REPLAY_SESSIONS,
+  type CacheStats,
+  type UserPreferences,
+} from '@apextelemetry/core';
+import { CloudflareMultiTierCache } from './cache.js';
+import type { WorkerEnv } from './types.js';
+
+export function createWorkerApp() {
+  const app = new Hono<{ Bindings: WorkerEnv }>();
+
+  app.use('/api/*', cors());
+
+  const makeAdapters = (env: WorkerEnv) => {
+    const cache = new CloudflareMultiTierCache(env);
+    return {
+      cache,
+      openf1: new OpenF1Adapter({ cache }),
+      jolpica: new JolpicaAdapter({ cache }),
+    };
+  };
+
+  app.get('/api/health', (c) => {
+    return c.json({
+      service: 'ApexTelemetry Edge Worker',
+      status: 'ok',
+      environment: c.env?.ENVIRONMENT ?? 'development',
+      bindings: {
+        kv: Boolean(c.env?.F1_CACHE),
+        d1: Boolean(c.env?.F1_DB),
+        durableObject: Boolean(c.env?.LIVE_SESSION_HUB),
+      },
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/sessions', async (c) => {
+    const yearParam = c.req.query('year');
+    const year = yearParam ? Number(yearParam) : new Date().getUTCFullYear();
+    if (c.env?.DISABLE_UPSTREAM !== 'true') {
+      try {
+        const { openf1 } = makeAdapters(c.env ?? {});
+        const liveSessions = await openf1.getLatestSessions(year);
+        if (liveSessions.length > 0) {
+          c.header('Cache-Control', 'public, max-age=300');
+          return c.json([...REPLAY_SESSIONS, ...liveSessions.slice(-12).reverse()]);
+        }
+      } catch {
+        // Fallback to replay sessions
+      }
+    }
+    return c.json(REPLAY_SESSIONS);
+  });
+
+  app.get('/api/live/snapshot', async (c) => {
+    const sessionKeyParam = c.req.query('sessionKey');
+    const replayLapParam = c.req.query('replayLap');
+    const sessionKey = sessionKeyParam ? Number(sessionKeyParam) : undefined;
+    const replayLap = replayLapParam ? Number(replayLapParam) : undefined;
+
+    // Replay sessions (99100..99199) or explicit replayLap scrubbers resolve instantaneously
+    if ((sessionKey && sessionKey >= 99100 && sessionKey <= 99199) || replayLap !== undefined) {
+      const snap = buildReplayLiveSnapshot(replayLap ?? 38, sessionKey ?? 99101);
+      c.header('Cache-Control', 'public, max-age=5');
+      return c.json(snap);
+    }
+
+    if (c.env?.DISABLE_UPSTREAM !== 'true') {
+      try {
+        const { openf1 } = makeAdapters(c.env ?? {});
+        const snap = await openf1.getLatestLiveSnapshot(sessionKey);
+        if (snap && snap.timingTower.length > 0) {
+          c.header('Cache-Control', snap.mode === 'live' ? 'public, max-age=6' : 'public, max-age=60');
+          return c.json(snap);
+        }
+      } catch {
+        // Graceful degradation to replay Grand Prix
+      }
+    }
+
+    return c.json(buildReplayLiveSnapshot(38, 99101));
+  });
+
+  app.get('/api/live/stream', async (c) => {
+    const sessionKey = c.req.query('sessionKey');
+
+    // Delegate to LiveSessionHub Durable Object when bound on Cloudflare Workers
+    if (c.env?.LIVE_SESSION_HUB) {
+      const hubId = c.env.LIVE_SESSION_HUB.idFromName(sessionKey ? `session-${sessionKey}` : 'global-live');
+      const stub = c.env.LIVE_SESSION_HUB.get(hubId);
+      return stub.fetch(c.req.raw);
+    }
+
+    // Fallback single-shot SSE stream for local/test environments without DO binding
+    const encoder = new TextEncoder();
+    const snapshot = buildReplayLiveSnapshot(38, sessionKey ? Number(sessionKey) : 99101);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`));
+        controller.close();
+      },
+    });
+
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      },
+    });
+  });
+
+  app.get('/api/telemetry/compare', async (c) => {
+    const sessionKey = Number(c.req.query('sessionKey') ?? '99101');
+    const driver1 = Number(c.req.query('driver1') ?? '4');
+    const driver2 = Number(c.req.query('driver2') ?? '1');
+    const lap1 = c.req.query('lap1') ? Number(c.req.query('lap1')) : undefined;
+    const lap2 = c.req.query('lap2') ? Number(c.req.query('lap2')) : undefined;
+
+    if (sessionKey < 99100 && c.env?.DISABLE_UPSTREAM !== 'true') {
+      try {
+        const { openf1 } = makeAdapters(c.env ?? {});
+        const cmp = await openf1.getTelemetryComparison({ sessionKey, driver1, driver2, lap1, lap2 });
+        if (cmp) {
+          c.header('Cache-Control', 'public, max-age=3600');
+          return c.json(cmp);
+        }
+      } catch {
+        // Fallback to replay telemetry synthesizer
+      }
+    }
+
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.json(buildReplayTelemetryComparison({ sessionKey, driver1, driver2, lap1, lap2 }));
+  });
+
+  app.get('/api/telemetry/stints', async (c) => {
+    const sessionKey = Number(c.req.query('sessionKey') ?? '99101');
+
+    if (sessionKey < 99100 && c.env?.DISABLE_UPSTREAM !== 'true') {
+      try {
+        const { openf1 } = makeAdapters(c.env ?? {});
+        const analysis = await openf1.getStintAnalysis(sessionKey);
+        if (analysis) {
+          c.header('Cache-Control', 'public, max-age=600');
+          return c.json(analysis);
+        }
+      } catch {
+        // Fallback to replay stints
+      }
+    }
+
+    return c.json(buildReplayStintAnalysis(sessionKey));
+  });
+
+  app.get('/api/standings/:season', async (c) => {
+    const season = Number(c.req.param('season')) || 2026;
+    const isHistorical = season < new Date().getUTCFullYear();
+
+    if (c.env?.DISABLE_UPSTREAM !== 'true') {
+      try {
+        const { jolpica } = makeAdapters(c.env ?? {});
+        const standings = await jolpica.getStandings(season);
+        if (standings.drivers.length > 0) {
+          c.header('Cache-Control', isHistorical ? 'public, max-age=86400' : 'public, max-age=600');
+          return c.json(standings);
+        }
+      } catch {
+        // Fallback to local season dataset
+      }
+    }
+
+    return c.json(buildReplayStandings(season));
+  });
+
+  app.get('/api/calendar/:season', async (c) => {
+    const season = Number(c.req.param('season')) || 2026;
+
+    if (c.env?.DISABLE_UPSTREAM !== 'true') {
+      try {
+        const { jolpica } = makeAdapters(c.env ?? {});
+        const cal = await jolpica.getCalendar(season);
+        if (cal.races.length > 0) {
+          c.header('Cache-Control', 'public, max-age=3600');
+          return c.json(cal);
+        }
+      } catch {
+        // Fallback to local 2026 schedule
+      }
+    }
+
+    return c.json(buildReplayCalendar(season));
+  });
+
+  app.get('/api/circuits/:circuitId', (c) => {
+    const circuitId = c.req.param('circuitId');
+    c.header('Cache-Control', 'public, max-age=86400');
+    return c.json(getCircuitMetadata(circuitId));
+  });
+
+  app.get('/api/cache/stats', async (c) => {
+    const { cache } = makeAdapters(c.env ?? {});
+    const { entryCount, persistedLaps } = await cache.stats();
+    const payload: CacheStats = {
+      backend: 'cloudflare-kv-d1',
+      entryCount,
+      persistedLaps,
+      lastUpdatedAt: new Date().toISOString(),
+    };
+    return c.json(payload);
+  });
+
+  app.get('/api/preferences', async (c) => {
+    const userId = c.req.header('x-apex-user') ?? 'default';
+    if (c.env?.F1_DB) {
+      try {
+        const row = await c.env.F1_DB.prepare(
+          'SELECT preferences_json FROM user_preferences WHERE user_id = ?'
+        )
+          .bind(userId)
+          .first<{ preferences_json: string }>();
+        if (row) {
+          return c.json(JSON.parse(row.preferences_json) as UserPreferences);
+        }
+      } catch {
+        // Ignore if table not initialized
+      }
+    }
+    return c.json(DEFAULT_PREFERENCES);
+  });
+
+  app.put('/api/preferences', async (c) => {
+    const userId = c.req.header('x-apex-user') ?? 'default';
+    const prefs = (await c.req.json()) as UserPreferences;
+    if (c.env?.F1_DB) {
+      try {
+        await c.env.F1_DB.prepare(
+          `INSERT OR REPLACE INTO user_preferences (user_id, preferences_json, updated_at_ms)
+           VALUES (?, ?, ?)`
+        )
+          .bind(userId, JSON.stringify(prefs), Date.now())
+          .run();
+      } catch {
+        // Ignore if table not initialized
+      }
+    }
+    return c.json({ saved: true, preferences: prefs });
+  });
+
+  // Edge SPA fallback with dynamic OpenGraph deep-link metadata for shareable telemetry URLs
+  app.get('*', async (c) => {
+    if (!c.env?.ASSETS) {
+      return c.text('ApexTelemetry API Worker running. Build frontend assets for SPA serving.', 200);
+    }
+
+    const assetResponse = await c.env.ASSETS.fetch(c.req.raw);
+    const contentType = assetResponse.headers.get('content-type') ?? '';
+    const view = c.req.query('view');
+
+    if (contentType.includes('text/html') && view === 'telemetry') {
+      const d1 = c.req.query('d1') ?? '4';
+      const d2 = c.req.query('d2') ?? '1';
+      const html = await assetResponse.text();
+      const title = `ApexTelemetry — Driver #${d1} vs #${d2} Telemetry Comparison`;
+      const desc = `Interactive Formula 1 speed trace, delta-time curve, throttle/brake, and tire stint comparison for cars #${d1} and #${d2}.`;
+      const enriched = html
+        .replace(/<title>.*?<\/title>/, `<title>${title}</title>`)
+        .replace(
+          '</head>',
+          `<meta property="og:title" content="${title}" /><meta property="og:description" content="${desc}" /></head>`
+        );
+      return new Response(enriched, {
+        status: assetResponse.status,
+        headers: assetResponse.headers,
+      });
+    }
+
+    return assetResponse;
+  });
+
+  return app;
+}

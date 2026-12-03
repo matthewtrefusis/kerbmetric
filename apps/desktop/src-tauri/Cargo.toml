@@ -1,0 +1,21 @@
+[package]
+name = "apex-telemetry-desktop"
+version.workspace = true
+edition.workspace = true
+description = "ApexTelemetry native desktop wrapper built with Tauri v2, local SQLite caching, system tray, and OS notifications"
+
+[lib]
+name = "apex_telemetry_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+apex-storage = { path = "../../../crates/apex-storage" }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+chrono.workspace = true

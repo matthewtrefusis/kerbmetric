@@ -1,0 +1,32 @@
+name = "apex-telemetry-web"
+main = "src/worker/index.ts"
+compatibility_date = "2026-01-15"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist/client"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[kv_namespaces]]
+binding = "F1_CACHE"
+id = "apextelemetry_f1_cache_prod"
+preview_id = "apextelemetry_f1_cache_preview"
+
+[[d1_databases]]
+binding = "F1_DB"
+database_name = "apextelemetry-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "LIVE_SESSION_HUB"
+class_name = "LiveSessionHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveSessionHub"]
+
+[vars]
+ENVIRONMENT = "production"
+LIVE_POLL_INTERVAL_MS = "6000"

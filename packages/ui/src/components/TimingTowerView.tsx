@@ -1,0 +1,590 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  CloudRain,
+  Download,
+  Flag,
+  Gauge,
+  Pause,
+  Play,
+  Radio,
+  RotateCcw,
+  Thermometer,
+  Wind,
+} from 'lucide-react';
+import {
+  formatLapTime,
+  formatSectorTime,
+  timingTowerToCsv,
+  type LiveSessionSnapshot,
+  type RaceControlMessage,
+  type SessionInfo,
+  type TimingTowerEntry,
+  type TireCompound,
+} from '@apextelemetry/core';
+import { useApex } from '../context/ApexContext.js';
+import { VirtualList } from './VirtualTable.js';
+
+function tireLetter(c: TireCompound): string {
+  switch (c) {
+    case 'SOFT': return 'S';
+    case 'MEDIUM': return 'M';
+    case 'HARD': return 'H';
+    case 'INTERMEDIATE': return 'I';
+    case 'WET': return 'W';
+    default: return '?';
+  }
+}
+
+function flagLabel(status: LiveSessionSnapshot['trackStatus']): string {
+  switch (status) {
+    case 'GREEN': return 'TRACK CLEAR';
+    case 'YELLOW': return 'YELLOW FLAG';
+    case 'DOUBLE_YELLOW': return 'DOUBLE YELLOW';
+    case 'VSC': return 'VIRTUAL SAFETY CAR';
+    case 'SC': return 'SAFETY CAR DEPLOYED';
+    case 'RED': return 'RED FLAG — SESSION STOPPED';
+    case 'CHEQUERED': return 'CHEQUERED FLAG';
+  }
+}
+
+export function TimingTowerView() {
+  const { client, platform, openTelemetryComparison, preferences, showToast } = useApex();
+
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [selectedSessionKey, setSelectedSessionKey] = useState<number>(99101);
+  const [snapshot, setSnapshot] = useState<LiveSessionSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedDriver, setSelectedDriver] = useState<number | null>(null);
+
+  // Replay simulation controls
+  const [replayLap, setReplayLap] = useState<number>(38);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playSpeed, setPlaySpeed] = useState<number>(1);
+  const [rcFilter, setRcFilter] = useState<'ALL' | 'FLAGS' | 'PENALTIES'>('ALL');
+  const prevTrackStatus = useRef<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    client.getSessions().then((list) => {
+      if (!active) return;
+      setSessions(list);
+      if (list.length > 0 && !list.some((s) => s.sessionKey === selectedSessionKey)) {
+        setSelectedSessionKey(list[0]!.sessionKey);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [client, selectedSessionKey]);
+
+  // Fetch snapshot whenever session or replayLap changes
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    client
+      .getLiveSnapshot({ sessionKey: selectedSessionKey, replayLap })
+      .then((snap) => {
+        if (!active) return;
+        setSnapshot(snap);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, selectedSessionKey, replayLap]);
+
+  // Subscribe to SSE live updates when on Web and not in replay playback
+  useEffect(() => {
+    if (snapshot?.mode !== 'live') return;
+    const unsubscribe = client.subscribeLiveStream(selectedSessionKey, (next) => {
+      setSnapshot(next);
+    });
+    return unsubscribe;
+  }, [client, selectedSessionKey, snapshot?.mode]);
+
+  // Replay playback ticker
+  useEffect(() => {
+    if (!isPlaying || !snapshot) return;
+    const intervalMs = Math.max(250, Math.round(1400 / playSpeed));
+    const timer = setInterval(() => {
+      setReplayLap((prev) => {
+        const total = snapshot.totalLaps || 52;
+        if (prev >= total) {
+          setIsPlaying(false);
+          return total;
+        }
+        return prev + 1;
+      });
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [isPlaying, playSpeed, snapshot]);
+
+  // Sync Desktop System Tray & fire native alert on Red Flag / Safety Car transitions
+  useEffect(() => {
+    if (!snapshot) return;
+    const leader = snapshot.timingTower[0];
+    if (leader && platform.updateTrayStatus) {
+      platform
+        .updateTrayStatus({
+          leader: `P1 ${leader.driverCode} (${leader.teamName})`,
+          lapText: `LAP ${snapshot.currentLap}/${snapshot.totalLaps}`,
+          trackStatus: snapshot.trackStatus,
+        })
+        .catch(() => {});
+    }
+
+    if (
+      prevTrackStatus.current &&
+      prevTrackStatus.current !== snapshot.trackStatus &&
+      (snapshot.trackStatus === 'RED' || snapshot.trackStatus === 'SC') &&
+      preferences.notifyRedFlag
+    ) {
+      platform
+        .notify(
+          `ApexTelemetry — ${flagLabel(snapshot.trackStatus)}`,
+          `${snapshot.session.sessionName} · Lap ${snapshot.currentLap}/${snapshot.totalLaps}`
+        )
+        .catch(() => {});
+    }
+    prevTrackStatus.current = snapshot.trackStatus;
+  }, [snapshot, platform, preferences.notifyRedFlag]);
+
+  const filteredRaceControl = useMemo<RaceControlMessage[]>(() => {
+    if (!snapshot) return [];
+    if (rcFilter === 'ALL') return snapshot.raceControl;
+    if (rcFilter === 'FLAGS') {
+      return snapshot.raceControl.filter(
+        (m) => m.category === 'Flag' || m.category === 'SafetyCar' || Boolean(m.flag)
+      );
+    }
+    return snapshot.raceControl.filter(
+      (m) => m.category === 'Penalty' || m.category === 'TrackLimits'
+    );
+  }, [snapshot, rcFilter]);
+
+  const handleExportTiming = async () => {
+    if (!snapshot) return;
+    const csv = timingTowerToCsv(snapshot.timingTower);
+    await platform.exportFile(
+      `apextelemetry-timing-lap${snapshot.currentLap}.csv`,
+      csv,
+      'text/csv;charset=utf-8'
+    );
+    showToast('Exported timing tower snapshot to CSV');
+  };
+
+  const handleRowCompare = (entry: TimingTowerEntry) => {
+    setSelectedDriver(entry.driverNumber);
+    const leaderNum = snapshot?.timingTower[0]?.driverNumber ?? 4;
+    const secondNum = snapshot?.timingTower[1]?.driverNumber ?? 1;
+    const compareAgainst = entry.driverNumber === leaderNum ? secondNum : leaderNum;
+    openTelemetryComparison({
+      sessionKey: snapshot?.session.sessionKey ?? selectedSessionKey,
+      driver1: entry.driverNumber,
+      driver2: compareAgainst,
+      lap1: Math.max(2, (snapshot?.currentLap ?? 40) - 1),
+      lap2: Math.max(2, (snapshot?.currentLap ?? 40) - 1),
+    });
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Top Session & Replay Control Strip */}
+      <div className="replay-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span
+            className={`status-chip ${
+              snapshot?.mode === 'live'
+                ? 'status-live'
+                : snapshot?.mode === 'replay'
+                  ? 'status-replay'
+                  : 'status-cached'
+            }`}
+          >
+            <Radio size={11} />
+            {snapshot?.mode === 'live'
+              ? 'LIVE TELEMETRY'
+              : snapshot?.mode === 'replay'
+                ? 'REPLAY SIMULATION'
+                : 'RECENT SESSION'}
+          </span>
+
+          <select
+            id="session-selector"
+            className="select-input"
+            value={selectedSessionKey}
+            onChange={(e) => {
+              setIsPlaying(false);
+              setSelectedSessionKey(Number(e.target.value));
+            }}
+          >
+            {sessions.map((s) => (
+              <option key={s.sessionKey} value={s.sessionKey}>
+                {s.year} · {s.circuitShortName} · {s.sessionName}
+              </option>
+            ))}
+          </select>
+
+          {snapshot && (
+            <span className={`flag-banner flag-${snapshot.trackStatus}`}>
+              <Flag size={13} />
+              {flagLabel(snapshot.trackStatus)}
+            </span>
+          )}
+        </div>
+
+        {/* Replay Scrubber */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 260 }}>
+          <button
+            id="replay-play-btn"
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => setIsPlaying((p) => !p)}
+            title={isPlaying ? 'Pause Replay' : 'Play Replay'}
+          >
+            {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+            {isPlaying ? 'Pause' : 'Replay'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-icon"
+            onClick={() => {
+              setIsPlaying(false);
+              setReplayLap(1);
+            }}
+            title="Restart from Lap 1"
+          >
+            <RotateCcw size={13} />
+          </button>
+          <input
+            id="replay-lap-slider"
+            type="range"
+            className="range-slider"
+            min={1}
+            max={snapshot?.totalLaps ?? 52}
+            value={replayLap}
+            onChange={(e) => setReplayLap(Number(e.target.value))}
+          />
+          <span className="mono" style={{ fontSize: 12, minWidth: 78, textAlign: 'right' }}>
+            LAP {snapshot?.currentLap ?? replayLap}/{snapshot?.totalLaps ?? 52}
+          </span>
+          <select
+            aria-label="Replay speed"
+            className="select-input"
+            value={playSpeed}
+            onChange={(e) => setPlaySpeed(Number(e.target.value))}
+          >
+            <option value={1}>1×</option>
+            <option value={2}>2×</option>
+            <option value={5}>5×</option>
+            <option value={10}>10×</option>
+          </select>
+        </div>
+
+        <button
+          id="export-timing-csv"
+          type="button"
+          className="btn btn-sm"
+          onClick={handleExportTiming}
+        >
+          <Download size={13} />
+          CSV
+        </button>
+      </div>
+
+      {/* Main Pit-Wall Command Grid */}
+      <div className="command-grid">
+        {/* Left: Virtualized Live Timing Tower */}
+        <section className="panel">
+          <div className="panel-header">
+            <h2 className="panel-title">
+              <Activity size={15} color="#E10600" />
+              Live Timing Tower
+              {snapshot?.fastestLapDriverCode && snapshot.fastestLapSeconds && (
+                <span
+                  className="mono"
+                  style={{
+                    marginLeft: 8,
+                    fontSize: 11,
+                    color: 'var(--timing-purple)',
+                    fontWeight: 600,
+                  }}
+                >
+                  FL {snapshot.fastestLapDriverCode} · {formatLapTime(snapshot.fastestLapSeconds)}
+                </span>
+              )}
+            </h2>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              Click any driver row to open Telemetry Comparison
+            </span>
+          </div>
+
+          <div style={{ overflowX: 'auto' }}>
+            <div style={{ minWidth: 920 }}>
+              <div className="tower-header-row">
+                <div>POS</div>
+                <div>DRIVER</div>
+                <div>GAP</div>
+                <div>INT</div>
+                <div>LAST LAP</div>
+                <div>BEST LAP</div>
+                <div>S1</div>
+                <div>S2</div>
+                <div>S3</div>
+                <div>TIRE</div>
+                <div>PITS</div>
+                <div>STATUS</div>
+              </div>
+
+              {loading && !snapshot ? (
+                <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)' }}>
+                  Connecting to telemetry stream…
+                </div>
+              ) : (
+                <VirtualList
+                  items={snapshot?.timingTower ?? []}
+                  rowHeight={38}
+                  height={Math.min(760, Math.max(380, (snapshot?.timingTower.length ?? 20) * 38))}
+                  getKey={(item) => item.driverNumber}
+                  renderRow={(entry) => (
+                    <div
+                      className={`tower-row ${selectedDriver === entry.driverNumber ? 'selected' : ''}`}
+                      onClick={() => handleRowCompare(entry)}
+                    >
+                      <div className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
+                        {entry.position}
+                      </div>
+
+                      <div className="driver-cell">
+                        <span
+                          className="team-stripe"
+                          style={{ backgroundColor: entry.teamColor }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
+                            <span className="driver-code">{entry.driverCode}</span>
+                            <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                              #{entry.driverNumber}
+                            </span>
+                          </div>
+                          <div className="driver-sub">{entry.teamName}</div>
+                        </div>
+                      </div>
+
+                      <div
+                        className="mono"
+                        style={{
+                          fontSize: 12,
+                          fontWeight: entry.position === 1 ? 700 : 500,
+                          color: entry.position === 1 ? 'var(--accent-amber)' : 'var(--text-primary)',
+                        }}
+                      >
+                        {entry.gapToLeader}
+                      </div>
+
+                      <div className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {entry.intervalToAhead}
+                      </div>
+
+                      <div className={`mono sector-${entry.lastLapStatus}`} style={{ fontSize: 12 }}>
+                        {formatLapTime(entry.lastLapSeconds)}
+                      </div>
+
+                      <div className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {formatLapTime(entry.bestLapSeconds)}
+                      </div>
+
+                      {entry.sectors.map((sec, sIdx) => (
+                        <div
+                          key={sIdx}
+                          className={`mono sector-${sec.status}`}
+                          style={{ fontSize: 11.5 }}
+                        >
+                          {formatSectorTime(sec.timeSeconds)}
+                        </div>
+                      ))}
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span className={`tire-badge tire-${entry.tireCompound}`}>
+                          {tireLetter(entry.tireCompound)}
+                        </span>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                          {entry.tireAgeLaps}L
+                        </span>
+                      </div>
+
+                      <div className="mono" style={{ fontSize: 12, textAlign: 'center' }}>
+                        {entry.pitStops}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        {entry.inPit ? (
+                          <span className="pit-pill">PIT</span>
+                        ) : entry.drsActive ? (
+                          <span className="drs-pill">DRS</span>
+                        ) : (
+                          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                            {entry.speedTrapKph ? `${entry.speedTrapKph}` : '—'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                />
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Right Pit-Wall Sidebar: Weather + Race Control */}
+        <aside style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Track Weather Telemetry */}
+          <section className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Thermometer size={15} color="#38BDF8" />
+                Track Weather
+              </h2>
+              <span
+                className="mono"
+                style={{
+                  fontSize: 11,
+                  color: snapshot?.weather.rainfall ? '#38BDF8' : 'var(--timing-green)',
+                }}
+              >
+                {snapshot?.weather.rainfall ? 'WET TRACK' : 'DRY'}
+              </span>
+            </div>
+            <div className="panel-body">
+              <div className="weather-grid">
+                <div className="metric-box">
+                  <div className="metric-label">Track Temp</div>
+                  <div className="metric-value">
+                    {snapshot?.weather.trackTemperatureC.toFixed(1) ?? '—'}°C
+                  </div>
+                </div>
+                <div className="metric-box">
+                  <div className="metric-label">Air Temp</div>
+                  <div className="metric-value">
+                    {snapshot?.weather.airTemperatureC.toFixed(1) ?? '—'}°C
+                  </div>
+                </div>
+                <div className="metric-box">
+                  <div className="metric-label">Humidity</div>
+                  <div className="metric-value">
+                    {snapshot?.weather.humidityPct ?? '—'}%
+                  </div>
+                </div>
+                <div className="metric-box">
+                  <div className="metric-label">Pressure</div>
+                  <div className="metric-value" style={{ fontSize: 14 }}>
+                    {snapshot?.weather.pressureHpa.toFixed(1) ?? '—'} hPa
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className="metric-box"
+                style={{
+                  marginTop: 8,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div>
+                  <div className="metric-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <Wind size={11} /> Wind Vector
+                  </div>
+                  <div className="metric-value" style={{ fontSize: 15 }}>
+                    {snapshot?.weather.windSpeedMs.toFixed(1) ?? '—'} m/s ·{' '}
+                    {snapshot?.weather.windDirectionDeg ?? 0}°
+                  </div>
+                </div>
+                <svg width="42" height="42" viewBox="0 0 42 42" aria-label="Wind direction compass">
+                  <circle cx="21" cy="21" r="18" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="1.5" />
+                  <text x="21" y="9" textAnchor="middle" fill="#647084" fontSize="7" fontFamily="monospace">N</text>
+                  <g transform={`rotate(${snapshot?.weather.windDirectionDeg ?? 0} 21 21)`}>
+                    <line x1="21" y1="30" x2="21" y2="11" stroke="#38BDF8" strokeWidth="2" strokeLinecap="round" />
+                    <polygon points="21,8 17,15 25,15" fill="#38BDF8" />
+                  </g>
+                </svg>
+              </div>
+
+              <div
+                style={{
+                  marginTop: 8,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  fontSize: 11,
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <CloudRain size={12} /> Precipitation: {snapshot?.weather.rainfall ? 'Active' : '0.0 mm/h'}
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Gauge size={12} /> Sector Legend: <span className="sector-purple">OB</span> /{' '}
+                  <span className="sector-green">PB</span> / <span className="sector-yellow">SL</span>
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Live Race Control Feed */}
+          <section className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Flag size={15} color="#F59E0B" />
+                Race Control
+              </h2>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {(['ALL', 'FLAGS', 'PENALTIES'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    className={`btn btn-sm ${rcFilter === tab ? 'btn-primary' : ''}`}
+                    onClick={() => setRcFilter(tab)}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rc-list">
+              {filteredRaceControl.length === 0 ? (
+                <div style={{ padding: 18, color: 'var(--text-muted)', textAlign: 'center' }}>
+                  No race control bulletins matching filter.
+                </div>
+              ) : (
+                filteredRaceControl.map((msg) => (
+                  <div key={msg.id} className="rc-item">
+                    <div className="rc-meta">
+                      <span>
+                        {msg.lapNumber ? `LAP ${msg.lapNumber}` : 'SESSION'} · {msg.category.toUpperCase()}
+                      </span>
+                      <span>
+                        {new Date(msg.timestamp).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                    <div className="rc-message">{msg.message}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

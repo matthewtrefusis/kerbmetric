@@ -1,0 +1,33 @@
+{
+  "name": "apex-telemetry-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ApexTelemetry — Cross-platform Formula 1 live timing, telemetry comparison, championship hub, and circuit explorer on Cloudflare Workers and Tauri v2",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev:web": "pnpm --filter @apextelemetry/web dev",
+    "dev:worker": "pnpm --filter @apextelemetry/web dev:worker",
+    "dev:desktop": "pnpm --filter @apextelemetry/desktop tauri:dev",
+    "build": "pnpm --filter @apextelemetry/core build && pnpm --filter @apextelemetry/ui build && pnpm --filter @apextelemetry/web build",
+    "build:web": "pnpm --filter @apextelemetry/web build",
+    "build:desktop": "pnpm --filter @apextelemetry/desktop tauri:build",
+    "deploy:worker": "pnpm --filter @apextelemetry/web deploy",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @apextelemetry/core test && pnpm --filter @apextelemetry/web test",
+    "test:rust": "cargo test --workspace",
+    "clean": "pnpm -r clean"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "workerd"
+    ]
+  }
+}

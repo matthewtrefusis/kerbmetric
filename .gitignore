@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+target/
+.wrangler/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Local env / secrets
+.env
+.env.*
+.dev.vars
+!.env.example

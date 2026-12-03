@@ -1,0 +1,31 @@
+{
+  "name": "@apextelemetry/web",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "dev:worker": "wrangler dev",
+    "build": "vite build && tsc --noEmit -p tsconfig.json",
+    "deploy": "pnpm build && wrangler deploy",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "clean": "rm -rf dist .wrangler"
+  },
+  "dependencies": {
+    "@apextelemetry/core": "workspace:*",
+    "@apextelemetry/ui": "workspace:*",
+    "hono": "^4.7.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.7",
+    "wrangler": "^3.109.0"
+  }
+}
